@@ -27,6 +27,8 @@ const MAX_RUNNING: usize = 6;
 const MAX_CHATS: usize = 30;
 /// How long a sign-in check is good for.
 const PROVIDERS_FRESH: Duration = Duration::from_secs(300);
+/// Turns at least this long notify when they end.
+const NOTIFY_AFTER: Duration = Duration::from_secs(30);
 /// What's kept of an agent's stderr, for when it stops unexpectedly.
 const STDERR_TAIL: usize = 2000;
 
@@ -71,6 +73,14 @@ pub enum ClientChat {
     History { id: u64 },
     /// End the agent and forget the chat.
     Close { id: u64 },
+    /// Change a chat's permission mode or model, even while it works.
+    Configure {
+        id: u64,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +94,8 @@ pub enum ServerChat {
     History { id: u64, events: Vec<Value> },
     /// Too much went by for this viewer to keep up: ask for what it has open again.
     Resync,
+    /// How much of the subscription's limits is used, after a turn.
+    Limits { limits: Vec<Limit> },
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -101,6 +113,16 @@ pub struct Provider {
     /// What's wrong, said for the person.
     pub error: Option<String>,
     pub models: Vec<Model>,
+    /// How much of each subscription limit is used.
+    pub limits: Vec<Limit>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Limit {
+    pub name: &'static str,
+    /// Percent.
+    pub used: f64,
+    pub resets: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -151,7 +173,11 @@ struct Chat {
     working: bool,
     /// Open permission questions: request id to the tool input to allow it with.
     asks: HashMap<String, Value>,
+    /// Settings asked for but not yet confirmed: the request, and what to go back to.
+    undo: HashMap<String, (Option<String>, Option<Option<String>>)>,
     updated: u64,
+    /// When the turn under way started.
+    turn: Option<Instant>,
 }
 
 impl Chat {
@@ -292,6 +318,41 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
             let chat = chats.get(&id).context("That chat is gone.")?;
             reply(ServerChat::History { id, events: chat.events.clone() });
         }
+        ClientChat::Configure { id, mode, model } => {
+            let mut chats = CHATS.chats.lock().unwrap();
+            let chat = chats.get_mut(&id).context("That chat is gone.")?;
+            let tag = format!("glass-set-{}", now_ms());
+            if let Some(mode) = mode.filter(|m| claude::MODES.contains(&m.as_str()) && *m != chat.mode) {
+                if let Some(p) = &chat.proc {
+                    let _ = p.stdin.send(claude::set_mode(&tag, &mode));
+                    chat.undo.insert(tag.clone(), (Some(chat.mode.clone()), None));
+                }
+                chat.mode = mode.clone();
+                emit(chat, json!({"kind": "config", "mode": mode}));
+                // Full access means no more permission asks, including the ones already waiting
+                // (its questions to you still wait).
+                if mode == "bypassPermissions" {
+                    let waiting: Vec<_> = chat.asks.iter().filter(|(_, i)| i.get("questions").is_none()).map(|(r, _)| r.clone()).collect();
+                    for request in waiting {
+                        let Some(input) = chat.asks.remove(&request) else { continue };
+                        if let Some(p) = &chat.proc {
+                            let _ = p.stdin.send(claude::permission(&request, &input, true, None, None));
+                        }
+                        emit(chat, json!({"kind": "answered", "request": request, "allow": true}));
+                    }
+                }
+            }
+            if let Some(model) = model.filter(|m| !m.is_empty() && Some(m) != chat.model.as_ref()) {
+                if let Some(p) = &chat.proc {
+                    let _ = p.stdin.send(claude::set_model(&format!("{tag}-model"), &model));
+                    chat.undo.insert(format!("{tag}-model"), (None, Some(chat.model.clone())));
+                }
+                chat.model = Some(model.clone()).filter(|m| m != "default");
+                emit(chat, json!({"kind": "config", "model": model}));
+            }
+            drop(chats);
+            broadcast(list());
+        }
         ClientChat::Close { id } => {
             // Dropping it ends its process.
             CHATS.chats.lock().unwrap().remove(&id);
@@ -354,7 +415,9 @@ fn start(cwd: &str, model: Option<String>, mode: Option<String>, text: &str) -> 
         proc: None,
         working: false,
         asks: HashMap::new(),
+        undo: HashMap::new(),
         updated: now_ms(),
+        turn: None,
     };
     {
         let mut chats = CHATS.chats.lock().unwrap();
@@ -392,6 +455,9 @@ fn send(id: u64, text: &str) -> Result<()> {
     }
     let proc = chat.proc.as_ref().unwrap();
     proc.stdin.send(claude::user_message(text)).ok().context("The agent stopped.")?;
+    if !chat.working {
+        chat.turn = Some(Instant::now());
+    }
     chat.working = true;
     emit(chat, json!({"kind": "user", "text": text}));
     Ok(())
@@ -494,7 +560,43 @@ fn on_line(id: u64, run: u64, line: &str) {
                 chat.working = false;
                 // A question it was waiting on no longer is.
                 chat.asks.clear();
+                chat.undo.clear();
+                // A long turn's end is worth a notification (a short one, you saw).
+                if chat.turn.take().is_some_and(|t| t.elapsed() >= NOTIFY_AFTER) {
+                    let title = if e["ok"] == true { "Claude finished" } else { "Claude stopped" };
+                    crate::push::activity(title, &chat.title, &format!("chat-done-{id}"));
+                }
+                if let Some(p) = &chat.proc {
+                    let _ = p.stdin.send(claude::get_usage(&format!("glass-usage-{}", now_ms())));
+                }
                 emit(chat, e);
+                changed = true;
+            }
+            claude::Out::Usage(u) => {
+                let limits = claude::limits(&u);
+                if !limits.is_empty() {
+                    let cache = CHATS.providers.try_lock().ok();
+                    if let Some(mut cache) = cache
+                        && let Some((_, ps)) = cache.as_mut()
+                    {
+                        for p in ps.iter_mut().filter(|p| p.id == "claude") {
+                            p.limits = limits.clone();
+                        }
+                    }
+                    broadcast(ServerChat::Limits { limits });
+                }
+            }
+            claude::Out::Refused(request, why) => {
+                let (mode, model) = chat.undo.remove(&request).unwrap_or_default();
+                if let Some(mode) = mode {
+                    chat.mode = mode;
+                    emit(chat, json!({"kind": "config", "mode": chat.mode}));
+                }
+                if let Some(model) = model {
+                    emit(chat, json!({"kind": "config", "model": model.clone().unwrap_or_else(|| "default".into())}));
+                    chat.model = model;
+                }
+                emit(chat, json!({"kind": "error", "text": format!("Couldn’t change it: {why}")}));
                 changed = true;
             }
             claude::Out::Unsupported(request) => {
