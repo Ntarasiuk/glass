@@ -1671,6 +1671,9 @@ async fn control(
                     crate::remote::bridge_watching(r.bridge, on && ctx.app.allows_video());
                 }
                 if on {
+                    if !crate::testmode::enabled() {
+                        tokio::task::spawn_blocking(crate::platform::wake_displays);
+                    }
                     shared.video.request_keyframe(None);
                 }
                 info!("{peer}: video {}", if on { "resumed" } else { "paused" });
