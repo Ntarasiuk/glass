@@ -676,6 +676,7 @@ impl Video {
             if idle {
                 info!("capture stopped: nobody is viewing or recording");
             } else {
+                super::wake_displays();
                 info!("capture started again");
             }
         }
