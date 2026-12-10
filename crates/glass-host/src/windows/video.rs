@@ -1159,19 +1159,20 @@ fn encode_loop(
         }
         let enc = encoder.as_mut().unwrap();
         let target = monitor.bitrate.load(Ordering::Relaxed);
-        if target != applied_bitrate {
-            enc.set_bitrate(target);
-            applied_bitrate = target;
+        // Sharp text: fewer, finer frames (rate::paced), without a new encoder (a keyframe).
+        let (fps_now, asked) = crate::rate::paced(target, enc.fps(), crate::sharp::active());
+        if asked != applied_bitrate {
+            enc.set_bitrate(asked);
+            applied_bitrate = asked;
         }
         let changed = unsent;
         let capture_us = if changed { *captured_us } else { now_us() };
         unsent = false;
         // Re-encoding the picture already sent, only to sharpen it.
         let refining = !changed && !force;
-        let fps_now = enc.fps();
         // A little early is on time: a 60 Hz display's frames shouldn't wait for a 60 fps
         // encoder because of jitter.
-        next_due = Instant::now() + Duration::from_secs_f64(0.9 / enc.fps() as f64);
+        next_due = Instant::now() + Duration::from_secs_f64(0.9 / fps_now as f64);
         match enc.encode(frame, force) {
             Ok(Some((data, keyframe))) => {
                 // Encoding takes a while. If this stream moved on meanwhile, this frame could
@@ -1188,7 +1189,7 @@ fn encode_loop(
                 if refining && !keyframe {
                     refine.sent(data.len(), Instant::now(), fps_now);
                 } else {
-                    refine.restart(Instant::now(), applied_bitrate, fps_now);
+                    refine.restart(Instant::now(), target, fps_now);
                 }
                 let _ = frames.send(Arc::new(EncodedFrame {
                     stream: slot as u8,
