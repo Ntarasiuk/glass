@@ -131,6 +131,8 @@ self.onmessage = async ({ data }) => {
     // without AudioDecoder (Safari < 26) the host keeps sending PCM.
     if (await decodesOpus()) codecs.push('opus');
     codecs.push('nack'); // Asks for lost fragments again instead of whole new keyframes.
+    // Lossless pictures (sharp text) over RTP video, drawn by main.js (rtp-lossless.js).
+    if (data.rtpLossless) codecs.push('rtp-lossless');
     setInterval(() => datagramWriter?.write(ping(performance.now())).catch(() => {}), PING_INTERVAL_MS);
     setInterval(tick, 1000);
     setInterval(() => {
@@ -548,6 +550,12 @@ async function receiveLossless(r) {
   const chunks = [];
   for await (const chunk of r.rest()) chunks.push(chunk);
   const stream = streams[h.stream];
+  // Video as RTP (named by `rtp`): shown over the <video> by main.js, not on a canvas here.
+  if (h.rtp !== undefined) {
+    const bitmap = await createImageBitmap(new Blob(chunks, { type: 'image/png' }));
+    self.postMessage({ type: 'lossless', h, bitmap }, [bitmap]);
+    return;
+  }
   if (!stream) return;
   const bitmap = await createImageBitmap(new Blob(chunks, { type: 'image/png' }));
   if (!stream.onLossless(h, bitmap)) {
