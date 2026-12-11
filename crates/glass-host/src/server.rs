@@ -1505,6 +1505,7 @@ async fn control(
             || matches!(&auth, Auth::Guest { scope, .. } if scope.support),
         cursor: crate::cursor::active(),
         tunnels: terminal && perms.owner,
+        resume: true,
     };
     // Someone other than the owner is in: worth a notification on the owner's devices.
     if !perms.owner {
@@ -1724,6 +1725,14 @@ async fn control(
                     }
                 });
             }
+            ClientMsg::UploadStatus { .. } if !perms.files => refuse("Files are turned off for this link."),
+            ClientMsg::UploadStatus { key, name, dir } => {
+                let (tx, owner) = (ctx.ctl_tx.clone(), perms.owner);
+                tokio::task::spawn_blocking(move || {
+                    let have = files::upload_status(owner, &key, &name, dir.as_deref());
+                    let _ = tx.send(ServerMsg::UploadStatus { key, have });
+                });
+            }
             ClientMsg::DownloadClipboardFiles if !(perms.clipboard && perms.files) => {
                 refuse("Files and the clipboard are both needed to copy files from this computer.")
             }
@@ -1906,12 +1915,12 @@ async fn control(
                     let _ = tx.send(files_listing(&path, hidden, req));
                 });
             }
-            ClientMsg::FilesFetch { path } => {
+            ClientMsg::FilesFetch { path, offset } => {
                 let ctx = ctx.clone();
                 tokio::spawn(async move {
                     let result = match crate::browse::resolve(&crate::browse::root(), &path) {
                         Ok(p) if p.is_dir() => files::send_folder(&ctx.conn, &p).await,
-                        Ok(p) => files::send(&ctx.conn, &p).await,
+                        Ok(p) => files::send_from(&ctx.conn, &p, offset, Some(path)).await,
                         Err(e) => Err(e),
                     };
                     if let Err(e) = result {

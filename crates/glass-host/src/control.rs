@@ -195,7 +195,19 @@ pub enum ClientMsg {
         req: Option<u32>,
     },
     /// Send this file (as a file stream, like picked files).
-    FilesFetch { path: String },
+    FilesFetch {
+        path: String,
+        /// Carry on from here (a download cut off by a lost connection).
+        #[serde(default)]
+        offset: u64,
+    },
+    /// How much of an upload cut off by a lost connection arrived (`FileHeader::resume`).
+    UploadStatus {
+        key: String,
+        name: String,
+        #[serde(default)]
+        dir: Option<String>,
+    },
     FilesMkdir { path: String, name: String },
     FilesRename { path: String, name: String },
     /// Move to the Trash.
@@ -320,6 +332,8 @@ pub enum ServerMsg {
     AnnotateClear { sender: u64 },
     Term(crate::terminal::ServerTerm),
     Tunnel(crate::tunnel::ServerTunnel),
+    /// How much of upload `key` is here: send the rest from there.
+    UploadStatus { key: String, have: u64 },
     Chats(crate::chats::ServerChat),
     /// The video codec changed; a keyframe in the new codec follows.
     Codec { codec: &'static str },
@@ -455,10 +469,12 @@ pub struct Features {
     pub cursor: bool,
     /// TCP tunnels (`tunnel`): owners, wherever the terminal is allowed.
     pub tunnels: bool,
+    /// Transfers cut off by a lost connection carry on (`FileHeader::resume`, `offset`).
+    pub resume: bool,
 }
 
 /// Header that follows the `STREAM_FILE` tag in either direction.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct FileHeader {
     pub name: String,
     pub size: u64,
@@ -474,6 +490,21 @@ pub struct FileHeader {
     /// kept apart from Downloads until it goes on the clipboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip: Option<String>,
+    /// client -> host: this upload's own key, so one cut off can carry on where it stopped
+    /// (`UploadStatus` says how much arrived). The bytes start at `offset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+    /// Where these bytes start in the file (a transfer carrying on).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset: u64,
+    /// host -> client: the file browser's path it came from (`FilesFetch`), to ask for the
+    /// rest by if it's cut off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 pub async fn read_json<T: for<'de> Deserialize<'de>>(stream: &mut RecvStream) -> Result<Option<T>> {

@@ -33,6 +33,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **`glass tunnel`.** Forward a port here to one on a computer you own (a database, a dev server, another machine on its network), on the tailnet or from anywhere. `--rdp` opens Remote Desktop to a Windows PC through it.
 
+### Files
+
+- **Transfers survive a lost connection.** A file being sent to the computer, or fetched from its file browser over a link from anywhere, carries on where it stopped after reconnecting instead of failing.
+
 ## 0.22.3
 
 December 10, 2026

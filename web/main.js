@@ -1058,6 +1058,9 @@ worker.onmessage = ({ data }) => {
     case 'fileFailed':
       onFileFailed(data);
       break;
+    case 'filePaused':
+      onFilePaused(data);
+      break;
     case 'clipboardImage':
       macImages.received(data.image, data.id);
       break;
@@ -1920,6 +1923,15 @@ function onFileReceived({ id, file }) {
     timeout: 0,
     action: { label: 'Save', run: () => saveFile(file) },
   });
+}
+
+/** Cut off by a lost connection: it carries on once reconnected. */
+function onFilePaused({ id, name, direction }) {
+  const text = `${name}: paused until the connection is back`;
+  const t = transfers.get(id);
+  if (t) t.update({ text });
+  else transfers.set(id, ui.toast({ text, timeout: 0 }));
+  log('info', `${direction === 'up' ? 'upload' : 'download'} paused`, { name });
 }
 
 function onFileFailed({ id, name, direction, reason }) {
