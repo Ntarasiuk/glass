@@ -16,6 +16,7 @@ pub mod permissions;
 pub mod pipe;
 pub mod policy;
 pub mod privacy;
+pub mod rdp;
 pub mod remove;
 pub mod script;
 pub mod secure;

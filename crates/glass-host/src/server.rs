@@ -131,6 +131,9 @@ pub async fn run(
         crate::fleet::watch();
         // What the computer is playing, for viewers' media controls (while anyone is connected).
         crate::now_playing::watch(shared.events.clone());
+        // A Remote Desktop session that loses its client loses its screen: say so.
+        #[cfg(windows)]
+        crate::platform::rdp::watch(shared.events.clone());
         // A mic left on when the host last stopped left BlackHole as the default input.
         crate::mic::recover();
     }
