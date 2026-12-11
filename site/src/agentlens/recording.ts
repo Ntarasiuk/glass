@@ -31,7 +31,7 @@ export function recorded(rec: RecordingSettings | null | undefined, path: string
 /** The tag added after the beacon for a recorded visitor. */
 export const recorderTag = (rec: RecordingSettings) => `<script defer src="${REC_SCRIPT}"${rec.text === "visible" ? ' data-text="visible"' : ""}></script>`;
 
-/** The recorder, from the dashboard's build, cached at the edge for an hour. */
+/** The recorder, from the dashboard's build, cached at the edge for 10 minutes (a dashboard deploy reaches sites that fast). */
 export async function recorderScript(env: AgentLensEnv, ctx: ExecutionContext): Promise<Response> {
   if (!env.AL_DASHBOARD) return new Response("", { status: 404 });
   const key = new Request("https://agentlens.cache/rec.js");
@@ -40,10 +40,10 @@ export async function recorderScript(env: AgentLensEnv, ctx: ExecutionContext): 
     const up = await fetch(new URL("/rec.js", env.AL_DASHBOARD), { signal: AbortSignal.timeout(4000) }).catch(() => null);
     // The dashboard answers unknown paths with its app page: only real JavaScript is served.
     if (!up?.ok || !up.headers.get("content-type")?.includes("javascript")) return new Response("", { status: 502 });
-    res = new Response(await up.text(), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" } });
+    res = new Response(await up.text(), { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=600" } });
     ctx.waitUntil(caches.default.put(key, res.clone()));
   }
-  return new Response(res.body, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600, stale-while-revalidate=86400" } });
+  return new Response(res.body, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=600, stale-while-revalidate=86400" } });
 }
 
 interface Chunk {
