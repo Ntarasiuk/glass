@@ -123,6 +123,14 @@ pub enum ClientMsg {
     SelectDisplay { id: u32 },
     /// Stream every display side by side.
     ShowAll,
+    /// Files the viewer pasted, sent before this as file streams with `clip: batch`: once
+    /// `count` have arrived they go on the clipboard (and with `paste`, are pasted).
+    ClipboardFiles {
+        batch: String,
+        count: u32,
+        #[serde(default)]
+        paste: bool,
+    },
     /// Client clipboard text (and rich text); with `paste`, the host also presses Cmd+V
     /// after setting it. One with an image comes as a `STREAM_CLIPBOARD` stream instead.
     Clipboard {
@@ -132,6 +140,8 @@ pub enum ClientMsg {
         #[serde(default)]
         paste: bool,
     },
+    /// Send the files on the host's clipboard (as downloads; folders zipped).
+    DownloadClipboardFiles,
     /// Send the host clipboard's image (a `STREAM_CLIPBOARD` stream back, with this `id`).
     ClipboardImage {
         #[serde(default)]
@@ -342,6 +352,9 @@ pub enum ServerMsg {
     },
     /// The host clipboard changed: its text, rich text (HTML) if any, and whether it holds
     /// an image (fetched on demand with `clipboardImage`: it can be large).
+    /// Files were copied on the host (their names): the viewer can ask for them
+    /// (`DownloadClipboardFiles`).
+    ClipboardFiles { names: Vec<String> },
     Clipboard {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -452,6 +465,10 @@ pub struct FileHeader {
     /// complete when the stream ends with the zip's end record.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub streamed: bool,
+    /// client -> host: one of the files pasted together as `batch` (`ClipboardFiles`),
+    /// kept apart from Downloads until it goes on the clipboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<String>,
 }
 
 pub async fn read_json<T: for<'de> Deserialize<'de>>(stream: &mut RecvStream) -> Result<Option<T>> {

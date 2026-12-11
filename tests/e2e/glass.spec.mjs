@@ -2,6 +2,8 @@
 // The host streams a test pattern on two fake 640×360 displays and records input.
 
 import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { BINARY, Host, expectVideo, hudText, pickMenuItem, stats, touch, test, expect, toolbarClick } from './harness.mjs';
 
 /** One host per test, stopped afterwards. */
@@ -607,6 +609,38 @@ test.describe('clipboard and files', () => {
       document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     });
     await expect.poll(() => host.get('/test/clipboard/rich')).toEqual({ text: 'plain', html: '<i>plain</i>', image: null });
+  });
+
+  it('pastes files copied on this device as files on the host', async ({ page, host }) => {
+    await open(page, host);
+    await host.clearInput();
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'notes.txt');
+      data.items.add(new File(['first file'], 'notes.txt', { type: 'text/plain' }));
+      data.items.add(new File(['second file'], 'todo.md', { type: 'text/markdown' }));
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => host.get('/test/clipboard/files'), { timeout: 10_000 }).toEqual([
+      { name: 'notes.txt', text: 'first file' },
+      { name: 'todo.md', text: 'second file' },
+    ]);
+    await expect.poll(async () => (await host.input()).pastes).toBe(1);
+    // Not saved to Downloads as well.
+    expect((await host.get('/test/downloads')).files).toEqual([]);
+  });
+
+  it('offers files copied on the host as downloads', async ({ page, host }) => {
+    await open(page, host);
+    const file = join(host.dir, 'copied report.txt');
+    writeFileSync(file, 'from the computer');
+    await fetch(`${host.base}/test/clipboard/files`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([file]) });
+    const toast = page.locator('.toast', { hasText: 'copied report.txt copied on' });
+    await expect(toast).toBeVisible({ timeout: 10_000 });
+    await toast.locator('.action', { hasText: 'Download' }).click();
+    // The finished transfer's toast has the Save action.
+    const saved = page.locator('.toast', { hasText: 'copied report.txt', has: page.locator('button', { hasText: 'Save' }) });
+    await expect(saved).toBeVisible({ timeout: 10_000 });
   });
 
   it('copies rich text and an image from the host with ⌘C', async ({ page, host }) => {

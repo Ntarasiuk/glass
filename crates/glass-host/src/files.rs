@@ -50,10 +50,12 @@ pub async fn receive(stream: &mut RecvStream, owner: bool) -> Result<(String, Pa
 
     // A file from a dropped folder keeps its place in it ("Photos/2024/a.jpg").
     // The file browser uploads into the folder it shows (owners only, inside home).
-    let base = match header.dir.as_deref() {
-        Some(dir) if owner => crate::browse::resolve(&crate::browse::root(), dir)?,
-        Some(_) => anyhow::bail!("uploading into a folder is for the computer's owner"),
-        None => downloads_dir(),
+    // Pasted files wait in a folder of their own until the whole batch is here.
+    let base = match (header.clip.as_deref(), header.dir.as_deref()) {
+        (Some(batch), _) => clip_files::folder(batch)?,
+        (None, Some(dir)) if owner => crate::browse::resolve(&crate::browse::root(), dir)?,
+        (None, Some(_)) => anyhow::bail!("uploading into a folder is for the computer's owner"),
+        (None, None) => downloads_dir(),
     };
     let (dir, name) = place(&base, &header.name);
     tokio::fs::create_dir_all(&dir).await?;
@@ -78,6 +80,9 @@ pub async fn receive(stream: &mut RecvStream, owner: bool) -> Result<(String, Pa
             received += n as u64;
         }
         file.flush().await?;
+        // Wait for the sender's end of stream: dropping the stream before it comes stops the
+        // sender (STOP_SENDING), whose close then fails although every byte arrived.
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf[..1])).await;
         Ok(())
     }
     .await;
@@ -86,9 +91,147 @@ pub async fn receive(stream: &mut RecvStream, owner: bool) -> Result<(String, Pa
         return Err(e);
     }
     tokio::fs::rename(&partial, &dest).await?;
+    if let Some(batch) = &header.clip {
+        clip_files::arrived(batch, &dest);
+    }
     let name = dest.file_name().unwrap().to_string_lossy().into_owned();
     info!("received file {} ({received} bytes)", dest.display());
     Ok((name, dest))
+}
+
+/// Files pasted on the viewer, on their way to this computer's clipboard. Each batch gets
+/// a folder in the temp folder (they must outlive the paste: the clipboard only names them);
+/// batches over a day old are removed when a new one starts.
+pub mod clip_files {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    static ARRIVED: Mutex<Option<HashMap<String, Vec<PathBuf>>>> = Mutex::new(None);
+    const KEEP: Duration = Duration::from_secs(24 * 3600);
+
+    fn root() -> PathBuf {
+        std::env::temp_dir().join("Glass clipboard")
+    }
+
+    /// A batch name is the viewer's: letters and digits only, or it isn't one.
+    fn valid(batch: &str) -> bool {
+        !batch.is_empty() && batch.len() <= 32 && batch.bytes().all(|b| b.is_ascii_alphanumeric())
+    }
+
+    /// The folder for `batch` (made on first use, clearing out old batches).
+    pub fn folder(batch: &str) -> anyhow::Result<PathBuf> {
+        anyhow::ensure!(valid(batch), "bad clipboard batch");
+        let dir = root().join(batch);
+        if !dir.exists() {
+            clear_old(&root());
+        }
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    fn clear_old(root: &Path) {
+        let Ok(entries) = std::fs::read_dir(root) else { return };
+        for e in entries.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > KEEP));
+            if old {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+
+    /// The files last copied on this computer, for a viewer to download, and the clipboard
+    /// change that holds the files a viewer pasted (not to offer them back).
+    static COPIED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static OURS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    pub fn ours(change: u64) {
+        OURS.store(change, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn copied() -> Vec<PathBuf> {
+        COPIED.lock().unwrap().clone()
+    }
+
+    /// Tells viewers when files are copied on this computer (Finder, Explorer).
+    pub fn watch(clipboard: std::sync::Arc<dyn crate::media::Clipboard>, events: tokio::sync::broadcast::Sender<crate::control::ServerMsg>) {
+        if clipboard.change_count() == 0 {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut last = clipboard.change_count();
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let now = clipboard.change_count();
+                if now == last {
+                    continue;
+                }
+                last = now;
+                let files = clipboard.files();
+                *COPIED.lock().unwrap() = files.clone();
+                if files.is_empty() || now == OURS.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
+                let names = files.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+                let _ = events.send(crate::control::ServerMsg::ClipboardFiles { names });
+            }
+        });
+    }
+
+    /// Whether `path` is a pasted file (not one saved to Downloads, to say so).
+    pub fn holds(path: &Path) -> bool {
+        path.starts_with(root())
+    }
+
+    pub fn arrived(batch: &str, path: &Path) {
+        ARRIVED.lock().unwrap().get_or_insert_with(HashMap::new).entry(batch.to_owned()).or_default().push(path.to_owned());
+    }
+
+    /// The batch's files once `count` have arrived (taking them), or None after `wait`.
+    pub async fn complete(batch: &str, count: usize, wait: Duration) -> Option<Vec<PathBuf>> {
+        let until = Instant::now() + wait;
+        loop {
+            {
+                let mut all = ARRIVED.lock().unwrap();
+                let map = all.get_or_insert_with(HashMap::new);
+                if map.get(batch).is_some_and(|v| v.len() >= count) {
+                    let mut files = map.remove(batch).unwrap();
+                    files.sort();
+                    return Some(files);
+                }
+            }
+            if Instant::now() >= until {
+                ARRIVED.lock().unwrap().as_mut().and_then(|m| m.remove(batch));
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn batch_names_are_letters_and_digits() {
+            assert!(valid("a1B2"));
+            assert!(!valid(""));
+            assert!(!valid("../x"));
+            assert!(!valid("a b"));
+            assert!(!valid(&"a".repeat(33)));
+        }
+
+        #[tokio::test]
+        async fn a_batch_completes_once_all_its_files_are_here() {
+            arrived("t1", Path::new("/x/b"));
+            assert_eq!(complete("t1", 2, Duration::from_millis(150)).await, None);
+            arrived("t2", Path::new("/x/b"));
+            arrived("t2", Path::new("/x/a"));
+            assert_eq!(complete("t2", 2, Duration::from_secs(1)).await, Some(vec![PathBuf::from("/x/a"), PathBuf::from("/x/b")]));
+            assert_eq!(complete("t2", 1, Duration::from_millis(50)).await, None); // taken
+        }
+    }
 }
 
 /// Where an uploaded `name` goes under `base`: its folders (safe ones only: no `..`, no
@@ -244,7 +387,7 @@ pub async fn send(conn: &Connection, path: &Path) -> Result<()> {
         .context("no file name")?
         .to_string_lossy()
         .into_owned();
-    let mut stream = open_file_stream(conn, FileHeader { name, size, dir: None, streamed: false }).await?;
+    let mut stream = open_file_stream(conn, FileHeader { name, size, dir: None, streamed: false, clip: None }).await?;
 
     let mut buf = vec![0u8; CHUNK];
     loop {
@@ -274,7 +417,7 @@ async fn open_file_stream(conn: &Connection, header: FileHeader) -> Result<wtran
 /// A failure part way resets the stream, so the viewer doesn't keep half a zip.
 pub async fn send_folder(conn: &Connection, dir: &Path) -> Result<()> {
     let name = crate::zipdir::name(dir);
-    let mut stream = open_file_stream(conn, FileHeader { name, size: 0, dir: None, streamed: true }).await?;
+    let mut stream = open_file_stream(conn, FileHeader { name, size: 0, dir: None, streamed: true, clip: None }).await?;
     let mut chunks = crate::zipdir::stream(crate::browse::root(), dir.to_path_buf());
     let mut sent = 0u64;
     let result: Result<()> = async {
