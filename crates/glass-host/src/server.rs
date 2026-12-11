@@ -1375,16 +1375,29 @@ async fn control(
     let mut sharp_on = false;
     let thumbs_busy = Arc::new(AtomicBool::new(false));
     let thumbs_sent = Arc::new(std::sync::Mutex::new(crate::thumbs::Sent::default()));
-    // Sharp text's lossless pictures of a still screen; <video> (RTP) viewers can't show them.
-    let rtp_viewer = ctx.relayed.as_ref().is_some_and(|r| r.rtp_video);
+    // Sharp text's lossless pictures of a still screen. A <video> (RTP) viewer gets them only
+    // if it can tell which picture a frame shows ("rtp-lossless": crate::rtp::stamp), and
+    // each names the newest change its video was sent.
+    let rtp_stamps = match &ctx.relayed {
+        Some(r) if r.rtp_video => Some(crate::remote::bridge_stamps(r.bridge)),
+        _ => None,
+    };
     let lossless_reset = Arc::new(AtomicBool::new(false));
-    if shared.video.supports_lossless() && !rtp_viewer {
+    let rtp_lossless = codecs.iter().any(|c| c == "rtp-lossless");
+    if shared.video.supports_lossless()
+        && let Some(stamps) = match rtp_stamps {
+            None => Some(None),
+            Some(Some(stamps)) if rtp_lossless => Some(Some(stamps)),
+            Some(_) => None,
+        }
+    {
         let (conn, shared, reset) = (ctx.conn.clone(), shared.clone(), lossless_reset.clone());
         tokio::spawn(crate::lossless::run(
             conn,
             shared,
             move || crate::sharp::session_on(session_id),
             reset,
+            stamps,
         ));
     }
     // Shown on the host (menu bar / notification) for as long as this session lasts.

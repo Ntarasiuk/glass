@@ -2,6 +2,26 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## 0.22.3
+
+December 10, 2026
+
+### Viewer
+
+- **Sharp text works from anywhere.** Opened from glassdesk.dev, the viewer showed Sharp text as on but never asked the computer for it, so the picture stayed soft. It now turns on, and once the screen is still you get the same pixel-exact, full-colour picture as on your own network.
+- **Low data.** Displays › Low data asks for a smaller picture (about 40% of the pixels, text still readable) on a slow or metered connection. It and Sharp text turn each other off.
+- **Copies reach this device.** Text you copy with the mouse on the computer lands on this device's clipboard.
+- **Trackpad mode reaches the edges.** The cursor gets to the picture's last row and column, so an auto-hidden Dock shows on a phone.
+- **The zoom pill fades** on touch screens instead of covering the picture.
+
+### Windows
+
+- **Sharp text is sharper.** With it on, Windows sends fewer, finer frames on the same bandwidth, as the Mac does, instead of many blurry ones.
+
+### Linux
+
+- **The pointer follows a resized screen.** After the desktop changed size while streaming (xrdp, xrandr), clicks no longer land on the old size.
+
 ## 0.22.2
 
 December 10, 2026

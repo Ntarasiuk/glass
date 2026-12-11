@@ -66,6 +66,9 @@
          CSS cursor of its image on the display it's on); a second local one would trail it. */
       cursor: none;
     }
+    /* Sharp text over RTP: the exact picture of a still screen, over its <video> (rtp-lossless.js). */
+    #screens > canvas.lossless { position: absolute; flex: none; object-fit: contain; pointer-events: none; }
+    #screens > video.hidden + canvas.lossless { display: none; }
     /* Room for the status bar and home bar (… › This device › Room for system bars), plus
        the screen edges set there: padding, not an offset, so zoom keeps its origin at 0,0. */
     :root { --sa-top: 0px; --sa-right: 0px; --sa-bottom: 0px; --sa-left: 0px; --edge-top: 0px; --edge-bottom: 0px; --edge-sides: 0px; }

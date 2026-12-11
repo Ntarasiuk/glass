@@ -8,6 +8,7 @@ import { createUI, onPress, positionNames, setPressed } from './ui.js';
 import { log, setLogSink } from './log.js';
 import { MAC_KEYCODES as K } from './keymap.js';
 import { hostIdFor, rtpPictureOverdue, rtpVideoStats, serveRtc } from './rtc.js';
+import { LosslessOverlay, supported as rtpLosslessSupported } from './rtp-lossless.js';
 import { imageRequests } from './clip-image.js';
 import { createChat } from './chat.js';
 import { loadProfile, saveProfile } from './keyboard-profile.js';
@@ -199,6 +200,9 @@ let rtc;
 let rtpVideo = false;
 let streamCount = 1;
 const videos = [];
+const overlays = []; // sharp text's lossless pictures over each <video> (rtp-lossless.js)
+// A wide-colour screen: a Display P3 stream is drawn in P3, not clipped to sRGB.
+const wideColor = matchMedia('(color-gamut: p3)').matches;
 // Dynamic resolution: tell the host how many device pixels each display gets here (its
 // area × pixel ratio × zoom), so it encodes no more and no less. "This Mac" asks for full
 // resolution. Sizes come from ResizeObserver, so measuring never forces a layout.
@@ -845,6 +849,7 @@ if (remoteKey) {
     log,
     onVideo: (stream, track) => {
       const v = videoFor(stream);
+      overlays[stream]?.reset(); // a new track: its timestamps start elsewhere
       v.srcObject = new MediaStream([track]);
       v.play().catch(() => {});
     },
@@ -868,8 +873,9 @@ worker.postMessage({
   grant: grantSecret,
   rtcPort,
   device: deviceLabel(),
-  // A wide-colour screen: a Display P3 stream is drawn in P3, not clipped to sRGB.
-  wideColor: matchMedia('(color-gamut: p3)').matches,
+  wideColor,
+  // Can show sharp text's lossless pictures over a <video>, should video come as RTP.
+  rtpLossless: rtpLosslessSupported,
   decoderStep: Number(storage((s) => s.getItem(DECODER_STEP_KEY)) ?? 0),
   // bench/ only: read the test host's frame marker (see bench.js).
   bench: storage((s) => s.getItem('glass.bench')) === '1',
@@ -905,8 +911,15 @@ function videoFor(stream) {
       input.setVideoSize(i, v.videoWidth, v.videoHeight);
       thumbs.measure();
       if (pictureUp()) hideStatus();
+      firstPicture();
     });
     screens.append(v);
+    if (rtpLosslessSupported) {
+      overlays[i] = new LosslessOverlay(v, {
+        colorSpace: wideColor ? 'display-p3' : 'srgb',
+        log,
+      });
+    }
     input.observeCanvas(v);
     areaObserver.observe(v);
     videos.push(v);
@@ -992,7 +1005,7 @@ worker.onmessage = ({ data }) => {
       break;
     case 'stats':
       // Over RTP the worker sees no video; the connection's own stats describe it.
-      if (rtpVideo) data = { ...data, ...rtpStats };
+      if (rtpVideo) data = { ...data, ...rtpStats, holding: overlays.some((o) => o?.showing) };
       // Logged every fifth: with the loudest sound since the last one logged.
       loggedPeak = Math.max(loggedPeak, data.audioPeak ?? 0);
       if (++statsCount % 5 === 0) {
@@ -1003,11 +1016,11 @@ worker.onmessage = ({ data }) => {
       renderHud(data);
       break;
     case 'firstFrame':
-      window.glassFirstFrame ??= performance.now();
-      // Sharp text restarts capture and the encoder: not while the first picture is coming.
-      if (sharpPending) control({ t: 'sharp', on: true });
-      sharpPending = false;
+      firstPicture();
       startAfterFirstPicture(0);
+      break;
+    case 'lossless':
+      showLossless(data.h, data.bitmap);
       break;
     case 'bench':
       // One second of the bench probe, for bench/run.mjs to collect.
@@ -1057,6 +1070,31 @@ worker.onmessage = ({ data }) => {
 const FIRST_PICTURE_WAIT_MS = 6000;
 const PREVIEWS_AFTER_MS = 1000;
 const REST_AFTER_MS = 2000;
+/** The first picture is up (a decoded frame on the canvas, or a sized <video> over RTP). */
+function firstPicture() {
+  window.glassFirstFrame ??= performance.now();
+  // Sharp text restarts capture and the encoder: not while the first picture is coming.
+  if (sharpPending) control({ t: 'sharp', on: true });
+  sharpPending = false;
+}
+
+/** A lossless picture for a <video> (RTP); the worker draws its own on the canvas. */
+function showLossless(h, bitmap) {
+  const overlay = rtpVideo ? overlays[h.stream] : undefined;
+  if (!overlay) {
+    bitmap.close();
+    return;
+  }
+  if (!overlay.onLossless(h, bitmap)) {
+    control({ t: 'losslessReset' });
+    return;
+  }
+  if (overlay.unsupported) return;
+  // One pixel of what's now on top, so tests can check it's exact.
+  const [cx, cy] = [h.x + (h.w >> 1), h.y + (h.h >> 1)];
+  log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, rtp: true, pixel: [cx, cy, ...overlay.pixel(cx, cy)] });
+}
+
 let startTimers = [];
 function cancelStart() {
   startTimers.forEach(clearTimeout);
@@ -1153,6 +1191,9 @@ function onControl(msg) {
       if (lowData) sharpWanted = false; // low data wins: sharp would ask for full size
       ui.setSharp({ available: perms.input, on: sharpWanted && perms.input, mode: 'off' });
       sharpPending = sharpWanted && perms.input;
+      // Over RTP a <video> that keeps its size says nothing new (no resize): its next frame is
+      // the first picture of this connection.
+      if (sharpPending && rtpVideo && rtpLosslessSupported) videos.forEach((v) => v.requestVideoFrameCallback(firstPicture));
       {
         // Controllers and the mic count as input: not for view-only links.
         const canInput = msg.perms?.input ?? true;
