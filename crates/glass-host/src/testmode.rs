@@ -39,6 +39,16 @@ static DROP_FRAMES: AtomicU32 = AtomicU32::new(0);
 static CORRUPT_NEXT: AtomicBool = AtomicBool::new(false);
 /// Sessions ignore what viewers send as datagrams (pings included): a page gone quiet.
 static DEAF: AtomicBool = AtomicBool::new(false);
+/// Milliseconds to wait for each piece of a file sent or received: a slow link.
+static FILE_DELAY_MS: AtomicU32 = AtomicU32::new(0);
+
+/// A slow link for files (`POST /test/slow-files?ms=`), so a test can cut one off midway.
+pub async fn file_delay() {
+    let ms = FILE_DELAY_MS.load(Ordering::Relaxed);
+    if ms > 0 && enabled() {
+        tokio::time::sleep(std::time::Duration::from_millis(ms as u64)).await;
+    }
+}
 /// Self-update requests, readable at /test/updates.
 static UPDATES: AtomicU32 = AtomicU32::new(0);
 
@@ -834,6 +844,11 @@ struct DecideQuery {
 }
 
 #[derive(serde::Deserialize)]
+struct SlowQuery {
+    ms: u32,
+}
+
+#[derive(serde::Deserialize)]
 struct PauseQuery {
     on: bool,
 }
@@ -935,6 +950,10 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
             post(|Query(q): Query<PauseQuery>| async move { PAUSED.store(q.on, Ordering::Relaxed) }),
         )
         .route("/test/corrupt", post(|| async { CORRUPT_NEXT.store(true, Ordering::Relaxed) }))
+        .route(
+            "/test/slow-files",
+            post(|Query(q): Query<SlowQuery>| async move { FILE_DELAY_MS.store(q.ms, Ordering::Relaxed) }),
+        )
         .route(
             "/test/deaf",
             post(|Query(q): Query<PauseQuery>| async move { DEAF.store(q.on, Ordering::Relaxed) }),

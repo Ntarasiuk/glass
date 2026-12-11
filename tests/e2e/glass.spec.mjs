@@ -2,7 +2,7 @@
 // The host streams a test pattern on two fake 640×360 displays and records input.
 
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BINARY, Host, expectVideo, hudText, pickMenuItem, stats, touch, test, expect, toolbarClick } from './harness.mjs';
 
@@ -695,6 +695,23 @@ test.describe('clipboard and files', () => {
     await host.post('/test/clipboard', 'echo');
     await expect.poll(() => host.clientLog('mac clipboard changed').length).toBeGreaterThan(0);
     expect(await page.evaluate(async () => [...(await navigator.clipboard.read())[0].types].sort())).toEqual(['text/html', 'text/plain']);
+  });
+
+  it('carries on an upload cut off by a lost connection', async ({ page, host }) => {
+    await open(page, host);
+    const body = Buffer.from(Array.from({ length: 4 * 1024 * 1024 }, (_, i) => i % 251));
+    await host.post('/test/slow-files?ms=40');
+    await page.locator('#file-input').setInputFiles([{ name: 'cut.bin', mimeType: 'application/octet-stream', buffer: body }]);
+    const names = async () => (await host.get('/test/downloads')).files.map((f) => f.name);
+    await expect.poll(names).toEqual([expect.stringMatching(/^cut\.bin\.[0-9a-f]+\.glass-partial$/)]);
+    await page.waitForTimeout(300);
+    host.cli('kick');
+    await expect(page.locator('.toast', { hasText: 'paused until the connection is back' })).toBeVisible();
+    await host.post('/test/slow-files?ms=0');
+    await expect.poll(names, { timeout: 20_000 }).toEqual(['cut.bin']);
+    expect(readFileSync(join(host.dir, 'downloads', 'cut.bin')).equals(body)).toBe(true);
+    // Carried on, rather than starting over.
+    expect(readFileSync(join(host.dir, 'logs', 'host.log'), 'utf8')).toMatch(/resuming .*cut\.bin at \d+ bytes/);
   });
 
   it('uploads files to the host', async ({ page, host }) => {
