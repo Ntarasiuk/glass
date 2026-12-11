@@ -12,6 +12,7 @@ mod acl;
 mod approval;
 mod chats;
 mod browse;
+mod camera;
 mod clips;
 mod codec;
 mod connlog;

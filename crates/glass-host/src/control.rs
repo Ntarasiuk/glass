@@ -101,6 +101,8 @@ pub enum ClientMsg {
     /// Talk with the person at the computer: the viewer's voice (its mic datagrams) on the
     /// speakers, the computer's microphone in its sound. Owner only.
     Voice { on: bool },
+    /// Start or stop seeing the computer's camera (`ServerMsg::Camera` pictures). Owner only.
+    Camera { on: bool },
     /// Install the Mac's microphone driver (BlackHole): its installer opens on the Mac's
     /// screen. Owner only.
     MicInstall,
@@ -335,6 +337,8 @@ pub enum ServerMsg {
     AnnotateClear { sender: u64 },
     Term(crate::terminal::ServerTerm),
     Tunnel(crate::tunnel::ServerTunnel),
+    /// A picture from the computer's camera (base64 JPEG).
+    Camera { jpeg: String },
     /// How much of upload `key` is here: send the rest from there.
     UploadStatus { key: String, have: u64 },
     Chats(crate::chats::ServerChat),
@@ -476,6 +480,8 @@ pub struct Features {
     pub resume: bool,
     /// Talking with the person at the computer (`voice`): owners, where it's supported.
     pub voice: bool,
+    /// Seeing the computer's camera (`camera`): owners, where it's supported.
+    pub camera: bool,
 }
 
 /// Header that follows the `STREAM_FILE` tag in either direction.

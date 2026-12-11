@@ -40,6 +40,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 ### Calls
 
 - **Talk with the person at the computer.** The phone button starts a call: your voice on its speakers, its microphone back to you with echo cancellation. Mac hosts, owners only; the person there is told when it starts and ends.
+- **See the computer's camera.** The camera button (Sound) shows its camera in a small window: a quick look at the room, from anywhere. Mac hosts, owners only; the person there is told, and the camera's light is on.
 
 ## 0.22.3
 

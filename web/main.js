@@ -527,6 +527,7 @@ const ui = createUI({
   onAudio: toggleAudio,
   onMic: toggleMic,
   onTalk: toggleTalk,
+  onCamera: () => setCamera(!cameraOn),
   onFullscreen: toggleFullscreen,
   onToggleStats: toggleStats,
   onPrivacy: (on) => control({ t: 'privacy', on }),
@@ -1220,6 +1221,10 @@ function onControl(msg) {
         if (talking && msg.features?.voice) control({ t: 'voice', on: true });
         else if (talking) stopMic();
       }
+      // Seeing the camera carries on in the next session too, where it still can.
+      ui.setCameraAvailable(Boolean(msg.perms?.owner && msg.features?.camera));
+      if (cameraOn && msg.perms?.owner && msg.features?.camera) control({ t: 'camera', on: true });
+      else if (cameraOn) ui.setCameraOn((cameraOn = false));
       terminal.reset();
       terminal.setAvailable(Boolean(msg.perms?.owner && msg.features?.terminal));
       chats.setAvailable(Boolean(msg.perms?.owner && msg.features?.chats));
@@ -1393,6 +1398,9 @@ function onControl(msg) {
     case 'recording':
       onRecording(msg);
       break;
+    case 'camera':
+      if (cameraOn) ui.cameraPicture(msg.jpeg);
+      break;
     case 'error':
       // An older host has no answer to a display request but this: it didn't happen.
       if (!extendAcks && extended?.asking) {
@@ -1401,6 +1409,8 @@ function onControl(msg) {
       }
       // A fit that failed isn't kept, or every reconnect would try it again.
       if (msg.msg.startsWith("Couldn't fit") && resolutionMode.startsWith('fit:')) setResolution('auto');
+      // The camera couldn't start: nothing is coming to its window.
+      if (cameraOn && /camera/i.test(msg.msg)) ui.setCameraOn((cameraOn = false));
       if (msg.msg !== 'unauthorized') ui.toast({ text: msg.msg, kind: 'error', timeout: 6000 });
       log('error', `host: ${msg.msg}`);
       break;
@@ -2101,6 +2111,15 @@ async function toggleTalk() {
   if (!micStream && !micStarting) await startMic();
   if (!micStream && talking) stopMic(); // the mic didn't start
   else log('info', 'call started');
+}
+
+// The computer's camera, in a small window: pictures come a few a second while it's open.
+let cameraOn = false;
+function setCamera(on) {
+  if (on === cameraOn) return;
+  cameraOn = on;
+  ui.setCameraOn(on);
+  control({ t: 'camera', on });
 }
 
 function stopMic() {
