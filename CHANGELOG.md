@@ -21,6 +21,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Only let in viewers from your networks.** `glass config allow-from 192.168.1.0/24,100.64.0.0/10` turns away anyone connecting from other addresses before they can sign in. This computer is always allowed.
 
+### Host
+
+- **Lock when the last viewer leaves, and a plain wallpaper while viewed.** `glass config lock-on-leave on` and `glass config plain-wallpaper on`.
+
 ## 0.22.3
 
 December 10, 2026
