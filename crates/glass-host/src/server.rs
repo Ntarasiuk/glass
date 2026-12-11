@@ -885,6 +885,14 @@ async fn control(
         .as_ref()
         .map(|r| r.peer)
         .unwrap_or_else(|| ctx.conn.remote_address().ip().to_canonical());
+    if !crate::settings::address_allowed(&crate::settings::load().allow_from, peer) {
+        warn!("{peer}: rejected (not in allow-from)");
+        let msg = "This computer only lets in viewers from certain networks, and this isn't one of them.".into();
+        control::write_json(&mut send, &ServerMsg::Denied { msg, ended: true }).await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ctx.conn.close(1u32.into(), b"address not allowed");
+        return Ok(());
+    }
     if auth_blocked(shared, peer) {
         warn!("{peer}: rejected (too many failed sign-ins)");
         control::write_json(

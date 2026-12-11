@@ -341,6 +341,8 @@ glass fleet manage off           Forget every passkey; stop all actions
 - `--ask`: the person at the computer allows each connection, from a notification or with `glass allow` / `glass deny`. `glass config ask-guests on` asks for every guest; `ask-everyone on` asks for everyone.
 - `--passkey`: the device registers a passkey on first use and must use it every time, so a copied link is useless on another device.
 
+To let in only viewers on certain networks, list them: `glass config allow-from 192.168.1.0/24,100.64.0.0/10` (your LAN and a Tailscale tailnet). Anyone else is turned away before signing in; this computer itself is always allowed. `glass config allow-from ""` lets in any address again. Ten failed sign-ins from one address within 10 minutes lock it out for a while.
+
 `glass link --list` shows the devices let in by links, each with an id; `glass link --revoke <id>` cuts off one. `glass viewers` shows who's connected now and `glass kick [id]` ends a session. `glass log` is the connection history: who, when, how, and for how long.
 
 ## Using Glass

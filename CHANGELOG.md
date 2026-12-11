@@ -12,6 +12,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Closing Remote Desktop no longer strands Glass.** When Glass runs in a Remote Desktop session and that window closes (or its VPN drops), the session lost its screen: no picture, no pointer, no input. With the Glass service installed (`glass service install`), Glass now moves the session back to the computer's own screen, locked, as `tscon` would; without it, viewers are told what happened and how to fix it.
 
+### Security
+
+- **Only let in viewers from your networks.** `glass config allow-from 192.168.1.0/24,100.64.0.0/10` turns away anyone connecting from other addresses before they can sign in. This computer is always allowed.
+
 ## 0.22.3
 
 December 10, 2026
