@@ -9,7 +9,7 @@ import { verifyIdentity } from "./identity.ts";
 import { geoOf, logErr, projectOf, write, type AgentLensEnv, type ObserveOptions } from "./shared.ts";
 import { assign } from "./variants.ts";
 import { pickSurvey } from "./surveys.ts";
-import { applyVariant, configFor } from "./edge.ts";
+import { applyVariant, configFor, configLoaded } from "./edge.ts";
 import { isIgnored } from "./ip.ts";
 import { surveyTag } from "./survey.ts";
 import { handleRecording, recorded, recorderScript, recorderTag, REC_SCRIPT, REC_UPLOAD } from "./recording.ts";
@@ -79,7 +79,7 @@ export async function observe(req: Request, env: AgentLensEnv, ctx: ExecutionCon
     // Edge tests: people take part in running tests; everyone, crawlers included, gets a promoted winner.
     let exposure = "", ask = "";
     const host = projectOf(url.hostname);
-    const { tests, surveys, rec } = configFor(env, host, ctx);
+    const { tests, surveys, rec } = await configLoaded(env, host, ctx);
     let record = "";
     if (tests.length || surveys.length || (rec && env.RECORDINGS)) {
       const person = verdict.cls === "human" || verdict.cls === "agentic_browser";

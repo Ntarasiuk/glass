@@ -12,7 +12,7 @@ import { verifyToken, visitorId } from "./crypto.ts";
 import { isIgnored } from "./ip.ts";
 import { packClient, parseClient } from "./ua.ts";
 import { unit } from "./variants.ts";
-import { configFor } from "./edge.ts";
+import { configLoaded } from "./edge.ts";
 import { geoOf, logErr, projectOf, write, type AgentLensEnv, type ObserveOptions } from "./shared.ts";
 
 export const REC_SCRIPT = "/_al/r.js";
@@ -74,7 +74,7 @@ export async function handleRecording(req: Request, env: AgentLensEnv, ctx: Exec
   const path = opts.redactPath ? opts.redactPath(String(b.p ?? "").slice(0, 512)) : String(b.p ?? "").slice(0, 512);
   const ip = req.headers.get("cf-connecting-ip") ?? "", ua = req.headers.get("user-agent") ?? "";
   const visitor = await visitorId(env.AL_SECRET, host, ip, ua);
-  const cfg = configFor(env, host, ctx);
+  const cfg = await configLoaded(env, host, ctx, 3000);
   // Only what the site asked for: recordings on, this visitor sampled, the path not excluded, not an ignored IP.
   if (!recorded(cfg.rec, path, visitor) || (await isIgnored(host, ip, cfg.ignore))) return new Response(null, { status: 204 });
   const day = new Date().toISOString().slice(0, 10);

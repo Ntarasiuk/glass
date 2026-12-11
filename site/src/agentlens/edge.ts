@@ -21,16 +21,41 @@ interface SiteConfig {
 const cache = new Map<string, { at: number } & SiteConfig>();
 const NONE: SiteConfig = { tests: [], surveys: [], ignore: null, rec: null };
 
+const loading = new Map<string, Promise<void>>();
+
+/** Start one refresh per host at a time; a failure keeps what was there and waits a TTL before trying again. */
+function load(env: AgentLensEnv, host: string, ctx: ExecutionContext): Promise<void> {
+  let p = loading.get(host);
+  if (!p) {
+    p = refresh(env.AL_DASHBOARD!, host)
+      .catch((err) => {
+        const c = cache.get(host);
+        if (c) c.at = Date.now();
+        logErr("variants_refresh_failed")(err);
+      })
+      .finally(() => loading.delete(host));
+    loading.set(host, p);
+    ctx.waitUntil(p);
+  }
+  return p;
+}
+
 /** Tests and surveys for a host, from memory. A stale or missing entry is refreshed in the background for later requests. */
 export function configFor(env: AgentLensEnv, host: string, ctx: ExecutionContext, now = Date.now()): SiteConfig {
   if (!env.AL_DASHBOARD) return NONE;
   const c = cache.get(host);
-  if (!c || now - c.at > TTL_MS) {
-    // Stamp first, so concurrent requests don't all refetch.
-    cache.set(host, { at: now, tests: c?.tests ?? [], surveys: c?.surveys ?? [], ignore: c?.ignore ?? null, rec: c?.rec ?? null });
-    ctx.waitUntil(refresh(env.AL_DASHBOARD, host).catch(logErr("variants_refresh_failed")));
-  }
+  if (!c || now - c.at > TTL_MS) void load(env, host, ctx);
   return c ?? NONE;
+}
+
+/**
+ * configFor, but a Worker instance that has nothing for the host yet waits for it (up to `waitMs`) instead of
+ * answering with nothing: otherwise the first pages on every new instance miss their test, survey or recorder, and
+ * recording uploads landing there are dropped.
+ */
+export async function configLoaded(env: AgentLensEnv, host: string, ctx: ExecutionContext, waitMs = 1500): Promise<SiteConfig> {
+  if (env.AL_DASHBOARD && !cache.has(host)) await Promise.race([load(env, host, ctx), new Promise((r) => setTimeout(r, waitMs))]);
+  return configFor(env, host, ctx);
 }
 
 export const testsFor = (env: AgentLensEnv, host: string, ctx: ExecutionContext, now = Date.now()): EdgeTest[] => configFor(env, host, ctx, now).tests;
@@ -45,7 +70,7 @@ export async function refresh(dashboard: string, host: string, f: typeof fetch =
 }
 
 /** For tests. */
-export const resetVariantCache = () => cache.clear();
+export const resetVariantCache = () => { cache.clear(); loading.clear(); };
 
 /** Register a variant's changes on a rewriter. Text is escaped by HTMLRewriter; blocked elements are skipped. */
 export function applyVariant(rw: HTMLRewriter, variant: VariantDef): HTMLRewriter {
