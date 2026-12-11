@@ -80,6 +80,8 @@ test('a link from anywhere connects over WebRTC: video, input and files', async 
 
     // Its logs reach the host over the connection (there's no web server to post them to).
     await expect.poll(() => host.clientLog('remote: connected').length, { timeout: 10_000 }).toBeGreaterThan(0);
+    // The worker decodes no video over RTP, so it doesn't wait for (and ask for) keyframes.
+    expect(host.clientLog('waiting for first picture').filter((e) => e.data.keyRequests > 0)).toEqual([]);
 
     // A reload signs in with the saved pass, not the spent link.
     await page.reload();
