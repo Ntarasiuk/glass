@@ -13,7 +13,7 @@ use windows::Win32::System::DataExchange::{
     OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
+use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use windows::core::w;
 
 use crate::clip::{self, Clip, MAX_IMAGE};
@@ -112,6 +112,35 @@ fn utf16z(text: &str) -> Vec<u8> {
 
 pub fn set_text(text: &str) {
     set(&Clip { text: text.to_owned(), ..Default::default() });
+}
+
+/// Files, as Explorer copies them (CF_HDROP, and "copy" as the drop effect): pasting in an
+/// Explorer window copies them there.
+pub fn set_files(paths: &[std::path::PathBuf]) -> bool {
+    let Some(open) = Open::new() else { return false };
+    // SAFETY: the clipboard is open.
+    if unsafe { EmptyClipboard() }.is_err() {
+        return false;
+    }
+    open.set(CF_HDROP.0 as u32, &drop_files(paths));
+    // SAFETY: a constant string.
+    let effect = unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) };
+    open.set(effect, &1u32.to_le_bytes()); // DROPEFFECT_COPY
+    true
+}
+
+/// A DROPFILES header (wide names) then each path, NUL-ended, and one more NUL.
+fn drop_files(paths: &[std::path::PathBuf]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&20u32.to_le_bytes()); // pFiles: the names start after the header
+    out.extend_from_slice(&[0; 8]); // pt
+    out.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide
+    for p in paths {
+        out.extend(p.to_string_lossy().encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+    }
+    out.extend_from_slice(&[0, 0]);
+    out
 }
 
 /// Text, rich text and an image together, as a viewer copied them.
@@ -320,6 +349,10 @@ impl crate::media::Clipboard for SystemClipboard {
 
     fn image_png(&self) -> Option<Vec<u8>> {
         image_png()
+    }
+
+    fn set_files(&self, paths: &[std::path::PathBuf]) -> bool {
+        set_files(paths)
     }
 }
 

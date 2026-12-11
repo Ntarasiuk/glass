@@ -1666,6 +1666,31 @@ async fn control(
                     shared.injector.lock().unwrap().paste();
                 }
             }
+            ClientMsg::ClipboardFiles { .. } if !(perms.clipboard && perms.files) => {
+                warn!("{peer}: pasting files needs both clipboard and files; ignored")
+            }
+            ClientMsg::ClipboardFiles { batch, count, paste } => {
+                let (shared, ctl) = (shared.clone(), ctx.ctl_tx.clone());
+                let paste = paste && perms.input;
+                tokio::spawn(async move {
+                    let wait = Duration::from_secs(60);
+                    let Some(files) = files::clip_files::complete(&batch, count as usize, wait).await else {
+                        let _ = ctl.send(ServerMsg::Error { msg: "The pasted files didn't all arrive.".into() });
+                        return;
+                    };
+                    let n = files.len();
+                    let clipboard = shared.clipboard.clone();
+                    let set = tokio::task::spawn_blocking(move || clipboard.set_files(&files)).await.unwrap_or(false);
+                    if !set {
+                        let _ = ctl.send(ServerMsg::Error { msg: "This computer can't hold files on its clipboard; they're in its temp folder.".into() });
+                        return;
+                    }
+                    info!("{n} pasted file(s) on the clipboard");
+                    if paste {
+                        shared.injector.lock().unwrap().paste();
+                    }
+                });
+            }
             ClientMsg::ClipboardImage { id } => {
                 let (clipboard, conn) = (shared.clipboard.clone(), ctx.conn.clone());
                 let ctl = ctx.ctl_tx.clone();
@@ -3139,6 +3164,9 @@ async fn uni_stream(ctx: SessionCtx, mut stream: RecvStream) -> Result<()> {
         }
         STREAM_FILE => {
             let (name, path) = files::receive(&mut stream, perms.owner).await?;
+            if files::clip_files::holds(&path) {
+                return Ok(()); // on its way to the clipboard (ClipboardFiles)
+            }
             let _ = ctx.ctl_tx.send(ServerMsg::FileSaved {
                 name,
                 path: path.display().to_string(),

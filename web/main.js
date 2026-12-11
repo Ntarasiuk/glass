@@ -382,6 +382,10 @@ const input = attachInput({
   nextClipboard,
   onMacCopy: (clip) => copyRich(clip),
   onPaste: (clip) => sendClip(clip, true),
+  onPasteFiles: (files) => {
+    ui.toast({ text: `Pasting ${files.length === 1 ? files[0].name : `${files.length} files`} on ${machineName(currentHost)}…`, icon: 'file' });
+    worker.postMessage({ type: 'sendClipFiles', files });
+  },
   localShortcut: (e) => viewerKeys.match(e),
   onLocalShortcut: (action) => (action === 'fullscreen' ? toggleFullscreen() : toggleStats()),
   swapCmdOption: storage((s) => s.getItem(SWAP_KEY)) === '1',

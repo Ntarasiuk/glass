@@ -164,6 +164,11 @@ self.onmessage = async ({ data }) => {
       log('error', `send file failed: ${e.message ?? e}`);
       self.postMessage({ type: 'fileFailed', id, name: data.file.name, direction: 'up', reason: e.message ?? String(e) });
     });
+  } else if (data.type === 'sendClipFiles') {
+    sendClipFiles(data.files).catch((e) => {
+      log('error', `paste files failed: ${e.message ?? e}`);
+      self.postMessage({ type: 'fileFailed', id: 'clip', name: 'pasted files', direction: 'up', reason: e.message ?? String(e) });
+    });
   } else if (data.type === 'sendClipboard') {
     sendClipboard(data.clip).catch((e) => log('error', `send clipboard failed: ${e.message ?? e}`));
   } else if (data.type === 'switchHost') {
@@ -464,10 +469,18 @@ async function readControl(readable, session) {
   }
 }
 
-async function sendFile(id, file, dir) {
+/** Files pasted on this device: sent, then put on the computer's clipboard and pasted. */
+async function sendClipFiles(files) {
+  const batch = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
+  for (const [i, file] of files.entries()) await sendFile(`${Date.now()}-${i}-${file.name}`, file, undefined, batch);
+  sendControl({ t: 'clipboardFiles', batch, count: files.length, paste: true });
+}
+
+async function sendFile(id, file, dir, clip) {
   if (!transport) throw new Error('not connected');
   // `dir`: the file browser's folder (relative to the home folder) instead of Downloads.
-  const header = encoder.encode(JSON.stringify({ name: file.name, size: file.size, ...(dir != null && { dir }) }));
+  // `clip`: one of a batch of pasted files (sendClipFiles).
+  const header = encoder.encode(JSON.stringify({ name: file.name, size: file.size, ...(dir != null && { dir }), ...(clip && { clip }) }));
   const prefix = new Uint8Array(5 + header.length);
   prefix[0] = STREAM_FILE;
   new DataView(prefix.buffer).setUint32(1, header.length, true);

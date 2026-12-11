@@ -609,6 +609,25 @@ test.describe('clipboard and files', () => {
     await expect.poll(() => host.get('/test/clipboard/rich')).toEqual({ text: 'plain', html: '<i>plain</i>', image: null });
   });
 
+  it('pastes files copied on this device as files on the host', async ({ page, host }) => {
+    await open(page, host);
+    await host.clearInput();
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', 'notes.txt');
+      data.items.add(new File(['first file'], 'notes.txt', { type: 'text/plain' }));
+      data.items.add(new File(['second file'], 'todo.md', { type: 'text/markdown' }));
+      document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect.poll(() => host.get('/test/clipboard/files'), { timeout: 10_000 }).toEqual([
+      { name: 'notes.txt', text: 'first file' },
+      { name: 'todo.md', text: 'second file' },
+    ]);
+    await expect.poll(async () => (await host.input()).pastes).toBe(1);
+    // Not saved to Downloads as well.
+    expect((await host.get('/test/downloads')).files).toEqual([]);
+  });
+
   it('copies rich text and an image from the host with ⌘C', async ({ page, host }) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: host.base });
     await open(page, host);
