@@ -51,7 +51,7 @@ export type BlobName = (typeof BLOBS)[number];
 export type DoubleName = (typeof DOUBLES)[number];
 export type Row = { index: string } & Partial<Record<BlobName, string>> & Partial<Record<DoubleName, number>>;
 
-const LIMITS: Partial<Record<BlobName, number>> = { ua: 256, path: 512, detail: 1024, signals: 256 };
+const LIMITS: Partial<Record<BlobName, number>> = { ua: 256, path: 512, detail: 2048, signals: 256 };
 
 export function toDataPoint(r: Row): AnalyticsEngineDataPoint {
   return {

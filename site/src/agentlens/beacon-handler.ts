@@ -1,5 +1,6 @@
 import { refineWithBeacon, type BeaconSignals } from "./classify.ts";
 import { errorFingerprint, errorProps } from "./errors.ts";
+import { identifyProps } from "./identify.ts";
 import { verifyToken, visitorId } from "./crypto.ts";
 import { aiSource, hostOf } from "./referrer.ts";
 import { packClient, parseClient } from "./ua.ts";
@@ -85,6 +86,8 @@ export async function handleBeacon(req: Request, env: AgentLensEnv, ctx: Executi
   const isHuman = refined.cls === "human" || refined.cls === "agentic_browser";
   const eventName = kind === "event" ? str(b.n, 64) : "";
   const err = eventName === "$error" ? errorProps(b.pr, opts.release) : null;
+  const who = eventName === "$identify" ? identifyProps(b.pr) : null;
+  if (eventName === "$identify" && !who) return new Response(null, { status: 204 });
 
   const ignore = configFor(env, host, ctx).ignore;
   ctx.waitUntil(
@@ -109,7 +112,7 @@ export async function handleBeacon(req: Request, env: AgentLensEnv, ctx: Executi
         signals: refined.signals.join(","),
         event_name: eventName,
         visitor: await visitorId(env.AL_SECRET ?? "", host, ip, ua),
-        detail: err ? JSON.stringify(err) : kind === "event" ? (b.pr ? JSON.stringify(b.pr).slice(0, 1024) : "") : kind === "pv" ? str(b.c, 128) : "",
+        detail: err ? JSON.stringify(err) : who ? JSON.stringify(who) : kind === "event" ? (b.pr ? JSON.stringify(b.pr).slice(0, 1024) : "") : kind === "pv" ? str(b.c, 128) : "",
         error_fp: err ? errorFingerprint(err) : 0,
         duration_ms: sig.dwellMs,
         confidence: refined.confidence,

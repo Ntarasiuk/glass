@@ -1,4 +1,6 @@
 /** Session recording shapes shared by the dashboard API and the web app (no worker types). */
+import type { Person } from "./identify.ts";
+
 export interface RecordedPage {
   id: string;
   path: string;
@@ -24,4 +26,6 @@ export interface Session {
   revenue: number;
   errors: number;
   rage: number;
+  /** Who it was, when the site called agentlens.identify() that day. */
+  user?: Person;
 }

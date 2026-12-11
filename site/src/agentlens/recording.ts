@@ -83,13 +83,15 @@ export async function handleRecording(req: Request, env: AgentLensEnv, ctx: Exec
   ctx.waitUntil(
     (async () => {
       await env.RECORDINGS!.put(key, gz, { httpMetadata: { contentType: "application/json", contentEncoding: "gzip" } });
-      if (seq === 0 || b.f === 1) {
-        const cf = req.cf ?? {};
+      // `$recording` on the first chunk; `$recording_end` (seconds so far) on the last, and every 12th chunk
+      // (~1 min) in case the page never sends its last one. The dashboard keeps the largest.
+      const names = [seq === 0 && "$recording", (b.f === 1 || (seq > 0 && seq % 12 === 0)) && "$recording_end"].filter(Boolean) as string[];
+      const cf = req.cf ?? {};
+      for (const event_name of names) {
         write(env, {
           index: host, source: "beacon", kind: "event", cls: edgeCls, edge_cls: edgeCls, verification: "none",
-          client: packClient(parseClient(ua, 0, false)), path, ...geoOf(cf), ua, visitor,
-          event_name: seq === 0 ? "$recording" : "$recording_end",
-          detail: JSON.stringify({ id }), value: b.f === 1 ? Math.max(0, Math.min(36000, Math.round(Number(b.d) / 1000) || 0)) : 0,
+          client: packClient(parseClient(ua, 0, false)), path, ...geoOf(cf), ua, visitor, event_name,
+          detail: JSON.stringify({ id }), value: event_name === "$recording_end" ? Math.max(0, Math.min(36000, Math.round(Number(b.d) / 1000) || 0)) : 0,
           cf_bot_score: -1, bytes: -1,
         });
       }

@@ -14,10 +14,14 @@ export interface ErrorProps {
   stack?: string;
   /** Build that produced it (commit or version), when the site says. */
   release?: string;
+  /** What led up to it, oldest first: [ms since page load, "click" | "nav" | "fetch" | "error", label]. Browser only. */
+  bc?: [number, string, string][];
+  /** The page's recording id, when the visitor was recorded: the error links to its replay. */
+  rec?: string;
 }
 
 const MAX = { name: 64, message: 240, source: 160, stack: 600, release: 64 } as const;
-const DETAIL_MAX = 1024;
+const DETAIL_MAX = 2048;
 
 const s = (x: unknown, max: number) => (typeof x === "string" ? x.trim().slice(0, max) : "");
 
@@ -31,6 +35,14 @@ export function errorProps(raw: unknown, fallbackRelease = ""): ErrorProps {
   };
   const release = s(r.release, MAX.release) || fallbackRelease.slice(0, MAX.release);
   if (release) p.release = release;
+  if (typeof r.rec === "string" && /^[0-9a-f]{18}$/.test(r.rec)) p.rec = r.rec;
+  if (Array.isArray(r.bc)) {
+    const bc = r.bc
+      .filter((c): c is unknown[] => Array.isArray(c) && c.length === 3 && ["click", "nav", "fetch", "error"].includes(String(c[1])))
+      .slice(-10)
+      .map((c) => [Math.max(0, Math.round(Number(c[0]) || 0)), String(c[1]), s(c[2], 60)] as [number, string, string]);
+    if (bc.length) p.bc = bc;
+  }
   let stack = s(r.stack, MAX.stack);
   while (stack && JSON.stringify({ ...p, stack }).length > DETAIL_MAX) stack = stack.slice(0, stack.lastIndexOf("\n") > 0 ? stack.lastIndexOf("\n") : stack.length - 100);
   if (stack) p.stack = stack;
