@@ -5,19 +5,29 @@
  */
 import { BLOCKED_TAGS, cleanEdgeTests, type EdgeTest, type VariantDef } from "./variants.ts";
 import { cleanSurveys, type Survey } from "./surveys.ts";
+import { cleanIgnoreList, type IgnoreList } from "./ip.ts";
+import { cleanRecordings, type RecordingSettings } from "./config.ts";
 import { logErr, type AgentLensEnv } from "./shared.ts";
 
 const TTL_MS = 60_000;
-const cache = new Map<string, { at: number; tests: EdgeTest[]; surveys: Survey[] }>();
-const NONE = { tests: [] as EdgeTest[], surveys: [] as Survey[] };
+interface SiteConfig {
+  tests: EdgeTest[];
+  surveys: Survey[];
+  /** networks whose visits are not recorded (hashed) */
+  ignore: IgnoreList | null;
+  /** session recordings, when the site turned them on */
+  rec: RecordingSettings | null;
+}
+const cache = new Map<string, { at: number } & SiteConfig>();
+const NONE: SiteConfig = { tests: [], surveys: [], ignore: null, rec: null };
 
 /** Tests and surveys for a host, from memory. A stale or missing entry is refreshed in the background for later requests. */
-export function configFor(env: AgentLensEnv, host: string, ctx: ExecutionContext, now = Date.now()): { tests: EdgeTest[]; surveys: Survey[] } {
+export function configFor(env: AgentLensEnv, host: string, ctx: ExecutionContext, now = Date.now()): SiteConfig {
   if (!env.AL_DASHBOARD) return NONE;
   const c = cache.get(host);
   if (!c || now - c.at > TTL_MS) {
     // Stamp first, so concurrent requests don't all refetch.
-    cache.set(host, { at: now, tests: c?.tests ?? [], surveys: c?.surveys ?? [] });
+    cache.set(host, { at: now, tests: c?.tests ?? [], surveys: c?.surveys ?? [], ignore: c?.ignore ?? null, rec: c?.rec ?? null });
     ctx.waitUntil(refresh(env.AL_DASHBOARD, host).catch(logErr("variants_refresh_failed")));
   }
   return c ?? NONE;
@@ -30,8 +40,8 @@ export async function refresh(dashboard: string, host: string, f: typeof fetch =
   u.searchParams.set("host", host);
   const res = await f(u, { signal: AbortSignal.timeout(3000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const body = (await res.json()) as { tests?: unknown; surveys?: unknown };
-  cache.set(host, { at: Date.now(), tests: cleanEdgeTests(body.tests), surveys: cleanSurveys(body.surveys) });
+  const body = (await res.json()) as { tests?: unknown; surveys?: unknown; ignore?: unknown; rec?: unknown };
+  cache.set(host, { at: Date.now(), tests: cleanEdgeTests(body.tests), surveys: cleanSurveys(body.surveys), ignore: cleanIgnoreList(body.ignore), rec: cleanRecordings(body.rec) ?? null });
 }
 
 /** For tests. */

@@ -44,6 +44,7 @@ export const DOUBLES = [
   "layout_shift", // double16 Cumulative Layout Shift × 1000
   "ttfb", // double17 Time to First Byte, ms
   "scroll", // double18 deepest scroll on the page, % of its height
+  "error_fp", // double19 error fingerprint ($error / $server_error rows; 0 = none): groups one bug across builds
 ] as const;
 
 export type BlobName = (typeof BLOBS)[number];

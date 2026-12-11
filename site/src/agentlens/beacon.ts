@@ -1,8 +1,8 @@
 /**
- * Client beacon (~1.4 KB gzipped). Inlined into each HTML page (no extra request, nothing for ad-block lists to match);
+ * Client beacon (~4 KB gzipped; budget enforced in test/budget.test.ts). Inlined into each HTML page (no extra request, nothing for ad-block lists to match);
  * also served at /_al/s.js.
  * No cookies, no storage. Sends: pv on load/route change, engage on hide (time, interaction, scroll depth,
- * Core Web Vitals), custom events, and automatic $error, $rage_click, $outbound, $file_download and $clicks
+ * Core Web Vitals), custom events, and automatic $error (name, message, source, top stack frames, release from data-r), $rage_click, $outbound, $file_download and $clicks
  * (batched click positions for heatmaps, with dead clicks: no visible effect within 600 ms) events.
  * The page token lasts a day; a page older than 12 h (service-worker cached shell, long-lived tab) gets a new one
  * from /_al/t before it sends.
@@ -12,11 +12,14 @@
  *   agentlens.experiment("pricing_v2", "b")   → $exposure, once per page
  *   <script data-x="test:variant">            → the same, for a variant the edge already applied (edge tests)
  *   <button data-al-event="cta_click">  → auto-tracked
+ *   A/B tools (VWO, Optimizely, AB Tasty, Convert, Kameleoon…) → $exposure from their GA4 dataLayer event
+ *     experience_impression (exp_variant_string "VWO-12-2" → experiment "VWO-12", variant "2"), or experiment_viewed /
+ *     experiment_impression with experiment_name|id and variation_name|id
  */
 export const BEACON_JS = `(()=>{var s=document.currentScript,t=s&&s.dataset.t;if(!t||window.agentlens)return;
 var n=navigator,w=window,E="/_al/e",G=[];
 function dh(){var h=document.documentElement;return Math.max(h.scrollHeight,document.body?document.body.scrollHeight:0)}
-if(/[#&]al_heatmap/.test(location.hash)){w.agentlens={track:function(){},experiment:function(){}};addEventListener("message",function(e){var d=e.data;if(!d||d.al!=="rects"||!Array.isArray(d.s)||!e.source)return;var o={};d.s.slice(0,400).forEach(function(x){try{var el=document.querySelector(String(x));if(el){var r=el.getBoundingClientRect();o[x]=[Math.round(r.left+w.scrollX),Math.round(r.top+w.scrollY),Math.round(r.width),Math.round(r.height)]}}catch(er){}});e.source.postMessage({al:"rects",id:d.id,w:document.documentElement.scrollWidth,h:dh(),r:o},e.origin)});return}
+if(/[#&]al_heatmap/.test(location.hash)){w.agentlens={track:function(){},experiment:function(){}};addEventListener("message",function(e){var d=e.data;if(!d||d.al!=="rects"||!Array.isArray(d.s)||!e.source)return;var o={};d.s.slice(0,400).forEach(function(x){try{var el=document.querySelector(String(x));if(el){var r=el.getBoundingClientRect();o[x]=[Math.round(r.left+w.scrollX),Math.round(r.top+w.scrollY),Math.round(r.width),Math.round(r.height)]}}catch(er){}});e.source.postMessage({al:"rects",id:d.id,w:document.documentElement.scrollWidth,h:dh(),r:o},e.origin)});try{parent!==w&&parent.postMessage({al:"page",p:location.pathname},"*")}catch(er){}addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(a&&a.origin===location.origin&&!/al_heatmap/.test(a.hash))a.hash="al_heatmap"},true);return}
 if(n.webdriver)G.push("webdriver");
 ["__playwright","__pwInitScripts","__puppeteer_evaluation_script__","callPhantom","_phantom","__nightmare","domAutomation","domAutomationController","_selenium","__selenium_unwrapped","__webdriver_evaluate","__driver_evaluate","__lastWatirAlert"].forEach(function(k){if(k in w)G.push("g:"+k)});
 try{for(var k in w)if(/^\\$?cdc_/.test(k)){G.push("g:cdc");break}}catch(e){}
@@ -38,8 +41,11 @@ po("layout-shift",function(e){if(!e.hadRecentInput)V.cls+=e.value});
 po("event",function(e){if(e.interactionId)V.inp=Math.max(V.inp,Math.round(e.duration))},{durationThreshold:40});
 function depth(){var h=document.documentElement,vh=w.innerHeight,dh=Math.max(h.scrollHeight,document.body?document.body.scrollHeight:0);S.sd=Math.max(S.sd,dh>vh?Math.min(100,Math.round((w.scrollY+vh)/dh*100)):100)}
 addEventListener("load",depth);
-addEventListener("error",function(e){if(EC++<5&&e.message)track("$error",{message:String(e.message).slice(0,180),source:((e.filename||"").split("/").pop()||"inline")+":"+(e.lineno||0)})});
-addEventListener("unhandledrejection",function(e){var r=e.reason;if(EC++<5)track("$error",{message:String(r&&r.message||r).slice(0,180),source:"promise"})});
+var RL=s.dataset.r||"";
+function stk(x){var st=x&&x.stack;return typeof st!=="string"?"":st.split("\\n").filter(function(l){return /\\d+:\\d+/.test(l)}).slice(0,6).map(function(l){return l.trim().replace(/https?:\\/\\/[^\\/\\s)]+/g,"")}).join("\\n").slice(0,600)}
+function rsn(r){if(r&&typeof r==="object"&&"message" in r)return{name:String(r.name||"Error"),message:String(r.message)};var m;try{m=r===undefined?"undefined":typeof r==="string"?r:JSON.stringify(r)}catch(x){m=Object.prototype.toString.call(r)}return{name:r===null?"null":typeof r,message:String(m)}}
+addEventListener("error",function(e){var er=e.error;if(EC++<5&&(e.message||er))track("$error",{name:String(er&&er.name||"Error"),message:String(e.message||er&&er.message).slice(0,240),source:((e.filename||"").split("/").pop()||"inline")+":"+(e.lineno||0)+":"+(e.colno||0),stack:stk(er),release:RL})});
+addEventListener("unhandledrejection",function(e){var r=e.reason,x=rsn(r);if(EC++<5)track("$error",{name:x.name,message:x.message.slice(0,240),source:"promise",stack:stk(r),release:RL})});
 function csel(el){var p=[];for(var i=0;el&&el.nodeType===1&&el!==document.body&&i<7;i++,el=el.parentElement){var x=el.tagName.toLowerCase();if(el.id&&/^[A-Za-z][\\w-]{0,40}$/.test(el.id)){p.unshift("#"+el.id);break}var pe=el.parentElement,k=0,j=0;if(pe)for(var c=pe.firstElementChild;c;c=c.nextElementSibling)if(c.tagName===el.tagName){k++;if(c===el)j=k}p.unshift(k>1?x+":nth-of-type("+j+")":x)}return p.join(">")}
 var CB=[],CN=0,MC=0;try{new MutationObserver(function(){MC++}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true})}catch(e){}
 function flush(){if(CB.length){track("$clicks",{w:w.innerWidth,h:dh(),c:CB});CB=[]}}
@@ -69,4 +75,6 @@ addEventListener("popstate",nav);
 addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")engage()});
 addEventListener("pagehide",engage);
 var Q=w.agentlens_q||[];w.agentlens={track:track,experiment:experiment};Q.forEach(function(a){a[0]==="experiment"?experiment(a[1],a[2]):track.apply(null,a)});
-send("pv");(s.dataset.x||"").split(",").forEach(function(p){var a=p.split(":");if(a[1])experiment(a[0],a[1])})})();`;
+send("pv");(s.dataset.x||"").split(",").forEach(function(p){var a=p.split(":");if(a[1])experiment(a[0],a[1])});
+function ab(o){if(!o||typeof o!=="object")return;var e,p;if(o.length>1&&o[0]==="event"){e=o[1];p=o[2]||{}}else{e=o.event;p=o}if(e==="experience_impression"){var v=String(p.exp_variant_string||""),i=v.lastIndexOf("-");if(i>0)experiment(v.slice(0,i),v.slice(i+1))}else if(e==="experiment_viewed"||e==="experiment_impression")experiment(p.experiment_name||p.experiment_id,p.variation_name||p.variant_name||p.variation_id||p.variant)}
+try{var D=w.dataLayer=w.dataLayer||[],DP=D.push;D.forEach(ab);D.push=function(){for(var i=0;i<arguments.length;i++)ab(arguments[i]);return DP.apply(D,arguments)}}catch(er){}})();`;
