@@ -2,6 +2,16 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Viewer
+
+- **Sharper over WebRTC.** Opened from glassdesk.dev, the viewer asked the computer for a whole new picture every second, which kept restarting Sharp text's refinement. It no longer does.
+
+### Windows
+
+- **Closing Remote Desktop no longer strands Glass.** When Glass runs in a Remote Desktop session and that window closes (or its VPN drops), the session lost its screen: no picture, no pointer, no input. With the Glass service installed (`glass service install`), Glass now moves the session back to the computer's own screen, locked, as `tscon` would; without it, viewers are told what happened and how to fix it.
+
 ## 0.22.3
 
 December 10, 2026
