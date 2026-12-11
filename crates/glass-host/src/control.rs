@@ -98,6 +98,9 @@ pub enum ClientMsg {
     AnnotateClear,
     /// Start or stop sending this viewer's microphone (KIND_MIC datagrams).
     Mic { on: bool },
+    /// Talk with the person at the computer: the viewer's voice (its mic datagrams) on the
+    /// speakers, the computer's microphone in its sound. Owner only.
+    Voice { on: bool },
     /// Install the Mac's microphone driver (BlackHole): its installer opens on the Mac's
     /// screen. Owner only.
     MicInstall,
@@ -471,6 +474,8 @@ pub struct Features {
     pub tunnels: bool,
     /// Transfers cut off by a lost connection carry on (`FileHeader::resume`, `offset`).
     pub resume: bool,
+    /// Talking with the person at the computer (`voice`): owners, where it's supported.
+    pub voice: bool,
 }
 
 /// Header that follows the `STREAM_FILE` tag in either direction.

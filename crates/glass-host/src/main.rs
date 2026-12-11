@@ -83,6 +83,7 @@ mod unattended;
 mod tunnel;
 mod update;
 mod viewers;
+mod voice;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod viewer;
 mod zipdir;

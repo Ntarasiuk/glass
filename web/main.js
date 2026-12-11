@@ -526,6 +526,7 @@ const ui = createUI({
   },
   onAudio: toggleAudio,
   onMic: toggleMic,
+  onTalk: toggleTalk,
   onFullscreen: toggleFullscreen,
   onToggleStats: toggleStats,
   onPrivacy: (on) => control({ t: 'privacy', on }),
@@ -1213,7 +1214,11 @@ function onControl(msg) {
         micReady = Boolean(msg.features?.mic);
         micInstallable = Boolean(msg.features?.mic_install);
         ui.setMicAvailable((micReady || micInstallable) && canInput);
+        ui.setTalkAvailable(Boolean(msg.features?.voice) && canInput);
         if (!canInput && (micStream || micStarting)) stopMic();
+        // A call carries on in the next session.
+        if (talking && msg.features?.voice) control({ t: 'voice', on: true });
+        else if (talking) stopMic();
       }
       terminal.reset();
       terminal.setAvailable(Boolean(msg.perms?.owner && msg.features?.terminal));
@@ -2034,6 +2039,11 @@ async function toggleMic() {
     });
     return;
   }
+  return startMic();
+}
+
+/** Turns this device's microphone on and starts sending it. */
+async function startMic() {
   const start = (micStarting = {});
   let stream;
   try {
@@ -2079,7 +2089,27 @@ function setAudioSession(playing = Boolean(audioContext), recording = Boolean(mi
   navigator.audioSession.type = recording ? 'play-and-record' : playing ? 'playback' : 'auto';
 }
 
+// A call with the person at the computer: this microphone plays on its speakers, and its
+// microphone comes back with its sound (echo-cancelled there).
+let talking = false;
+async function toggleTalk() {
+  if (talking) return stopMic();
+  talking = true;
+  ui.setTalkOn(true);
+  control({ t: 'voice', on: true });
+  if (!audioOn) toggleAudio();
+  if (!micStream && !micStarting) await startMic();
+  if (!micStream && talking) stopMic(); // the mic didn't start
+  else log('info', 'call started');
+}
+
 function stopMic() {
+  if (talking) {
+    talking = false;
+    ui.setTalkOn(false);
+    control({ t: 'voice', on: false });
+    log('info', 'call ended');
+  }
   const wasOn = Boolean(micStream);
   micStarting = undefined;
   micStream?.getTracks().forEach((t) => t.stop());

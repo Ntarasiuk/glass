@@ -119,3 +119,32 @@ test.describe('microphone', () => {
     expect((await records()).length).toBe(stopped);
   });
 });
+
+test.describe('talking with the person at the computer', () => {
+  it('starts a call (sound and mic on) and hangs up', async ({ page, host }) => {
+    await page.goto(host.url());
+    await expectVideo(page);
+    const talk = page.locator('#btn-talk');
+    await expect(talk).toBeVisible();
+    await talk.click();
+    await expect(talk).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#btn-mic')).toHaveAttribute('aria-pressed', 'true');
+    const records = async (kind) => (await host.get(`/test/records?kind=${kind}`)).records;
+    await expect.poll(() => records('voice')).toEqual([true]);
+    // The voice arrives as the mic's packets.
+    await expect.poll(async () => (await records('mic')).length, { timeout: 10_000 }).toBeGreaterThan(50);
+    await talk.click();
+    await expect(talk).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#btn-mic')).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => records('voice')).toEqual([true, false]);
+  });
+
+  it("isn't offered to guests", async ({ browser, host }) => {
+    const made = JSON.parse(host.cli('link', '--tailnet', '--json', '--for', '1h'));
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`${host.base}/#l=${made.url.match(/#l=([0-9a-f]{32})$/)[1]}`);
+    await expectVideo(page);
+    await expect(page.locator('#btn-mic')).toBeVisible();
+    await expect(page.locator('#btn-talk')).toBeHidden();
+  });
+});
