@@ -225,7 +225,7 @@ export function onPress(button, fn) {
 }
 
 
-export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () => {}, onSelectDisplay, onSharp, onListWindows, onSelectWindow, onShortcut, shortcuts, swapCmdOption, onSwapCmdOption, ctrlAsCmd, onCtrlAsCmd, pcKeyboard, onPcKeyboard, onKeyboard, onUploadFiles, onRequestFiles, onAudio, onMic, onTalk = () => {}, onFullscreen, onToggleStats, onPrivacy, onRestart, onSas, onToken, onTerminal = () => {}, onOpenDevice = () => {}, onOpenMore = () => {}, onTrackpad = () => {}, onPad = () => {}, autoKeyboard = null, viewerKeys = null, onExtend = () => {}, resolution = 'auto', onResolution, lowData = false, onLowData, fitSizes = () => [], deviceName = () => 'device' }) {
+export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () => {}, onSelectDisplay, onSharp, onListWindows, onSelectWindow, onShortcut, shortcuts, swapCmdOption, onSwapCmdOption, ctrlAsCmd, onCtrlAsCmd, pcKeyboard, onPcKeyboard, onKeyboard, onUploadFiles, onRequestFiles, onAudio, onMic, onTalk = () => {}, onCamera = () => {}, onFullscreen, onToggleStats, onPrivacy, onRestart, onSas, onToken, onTerminal = () => {}, onOpenDevice = () => {}, onOpenMore = () => {}, onTrackpad = () => {}, onPad = () => {}, autoKeyboard = null, viewerKeys = null, onExtend = () => {}, resolution = 'auto', onResolution, lowData = false, onLowData, fitSizes = () => [], deviceName = () => 'device' }) {
   const toolbar = $('toolbar');
   const keys = $('keys');
   const menus = Object.fromEntries(['machines', 'displays', 'shortcuts', 'more', 'ports', 'device'].map((name) => [
@@ -370,6 +370,8 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
   on('btn-audio', onAudio);
   onPress($('btn-mic'), () => onMic?.());
   onPress($('btn-talk'), () => onTalk());
+  onPress($('btn-camera'), () => onCamera());
+  $('camera-close').addEventListener('click', () => onCamera());
   on('btn-fullscreen', onFullscreen);
   onPress($('btn-terminal'), () => onTerminal());
   on('btn-hide-toolbar', () => setToolbarHidden(true));
@@ -996,6 +998,20 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
     setTalkOn(on) {
       setPressed($('btn-talk'), on);
       $('btn-talk').title = on ? 'Hang up' : 'Talk with the person at the computer';
+    },
+    /** Seeing the computer's camera (owners, on hosts that can). */
+    setCameraAvailable(available) {
+      $('btn-camera').classList.toggle('hidden', !available);
+    },
+    setCameraOn(on) {
+      setPressed($('btn-camera'), on);
+      $('btn-camera').title = on ? "Stop seeing the camera" : "See the computer's camera";
+      $('camera').classList.toggle('hidden', !on);
+      if (!on) $('camera-img').removeAttribute('src');
+    },
+    /** A picture from the computer's camera (base64 JPEG). */
+    cameraPicture(jpeg) {
+      $('camera-img').src = `data:image/jpeg;base64,${jpeg}`;
     },
     /** Trackpad mode: offered on touch screens, and whether it's on. */
     setPad({ available, on }) {

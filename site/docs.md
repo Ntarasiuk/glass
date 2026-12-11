@@ -44,6 +44,7 @@ Features:
 - **Recording.** Record sessions to MP4 on the computer, per session or always, each display shown to its own file.
 - **Tunnels.** `glass tunnel <computer> 5432` makes a port on your computer reach one on another you own (or, with `--to`, a machine on its network), on the tailnet or from anywhere. `glass tunnel <computer> --rdp` opens Remote Desktop to a Windows PC through Glass.
 - **Talk with the person at the computer.** The phone button (Sound) starts a call: your voice plays on its speakers and its microphone comes back to you, echo-cancelled, with its sound. Owners only; the person there is told when a call starts and ends. Mac hosts for now.
+- **See the computer's camera.** The camera button (Sound) shows the computer's camera in a small window, a few pictures a second. Owners only; the person there gets a notification, and the camera's light is on while you watch. The first time, macOS asks the person at the computer to allow it. Mac hosts for now.
 - **Microphone and controllers.** Your microphone reaches the computer, so its apps hear you (on a Mac through Glass Microphone, a small audio driver Glass installs with one password prompt). Game controllers reach Linux hosts, and Windows hosts with the free ViGEmBus driver.
 - **Keyboards per machine.** ⌘↔Ctrl, PC-keyboard and ⌘/⌥ swaps are remembered for each computer; an optional shortcut bar puts Mac shortcuts one tap away.
 - **Power.** Wake a sleeping machine (Wake-on-LAN), restart Glass or the whole computer and reconnect.

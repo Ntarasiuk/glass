@@ -148,3 +148,35 @@ test.describe('talking with the person at the computer', () => {
     await expect(page.locator('#btn-talk')).toBeHidden();
   });
 });
+
+test.describe("seeing the computer's camera", () => {
+  it('shows its pictures in a small window, and stops', async ({ page, host }) => {
+    await page.goto(host.url());
+    await expectVideo(page);
+    const camera = page.locator('#btn-camera');
+    await expect(camera).toBeVisible();
+    await camera.click();
+    await expect(camera).toHaveAttribute('aria-pressed', 'true');
+    const records = async () => (await host.get('/test/records?kind=camera')).records;
+    await expect.poll(records).toEqual([true]);
+    const img = page.locator('#camera-img');
+    await expect(img).toBeVisible();
+    await expect.poll(() => img.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+    // The person at the computer is told.
+    await expect
+      .poll(async () => (await host.get('/test/records?kind=notification')).records.some((n) => n.body.endsWith('is seeing your camera.')))
+      .toBe(true);
+    await page.locator('#camera-close').click();
+    await expect(camera).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.locator('#camera')).toBeHidden();
+    await expect.poll(records).toEqual([true, false]);
+  });
+
+  it("isn't offered to guests", async ({ browser, host }) => {
+    const made = JSON.parse(host.cli('link', '--tailnet', '--json', '--for', '1h'));
+    const page = await (await browser.newContext()).newPage();
+    await page.goto(`${host.base}/#l=${made.url.match(/#l=([0-9a-f]{32})$/)[1]}`);
+    await expectVideo(page);
+    await expect(page.locator('#btn-camera')).toBeHidden();
+  });
+});
