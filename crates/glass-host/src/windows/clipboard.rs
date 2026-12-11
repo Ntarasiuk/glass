@@ -126,7 +126,33 @@ pub fn set_files(paths: &[std::path::PathBuf]) -> bool {
     // SAFETY: a constant string.
     let effect = unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) };
     open.set(effect, &1u32.to_le_bytes()); // DROPEFFECT_COPY
+    drop(open);
+    // SAFETY: plain query.
+    OURS.store(unsafe { GetClipboardSequenceNumber() }, Ordering::Relaxed);
     true
+}
+
+/// The files on the clipboard, as Explorer copies them (CF_HDROP).
+pub fn files() -> Vec<std::path::PathBuf> {
+    let Some(open) = Open::new() else { return Vec::new() };
+    if !open.has(CF_HDROP.0 as u32) {
+        return Vec::new();
+    }
+    open.get(CF_HDROP.0 as u32).map(|b| read_drop_files(&b)).unwrap_or_default()
+}
+
+/// The paths in a DROPFILES block (wide or ANSI names, each NUL-ended, then one more NUL).
+fn read_drop_files(bytes: &[u8]) -> Vec<std::path::PathBuf> {
+    let word = |at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let (Some(start), Some(wide)) = (word(0), word(16)) else { return Vec::new() };
+    let rest = bytes.get(start as usize..).unwrap_or_default();
+    let names: Vec<String> = if wide != 0 {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        units.split(|&u| u == 0).take_while(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
+    } else {
+        rest.split(|&b| b == 0).take_while(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect()
+    };
+    names.into_iter().map(std::path::PathBuf::from).collect()
 }
 
 /// A DROPFILES header (wide names) then each path, NUL-ended, and one more NUL.
@@ -354,11 +380,27 @@ impl crate::media::Clipboard for SystemClipboard {
     fn set_files(&self, paths: &[std::path::PathBuf]) -> bool {
         set_files(paths)
     }
+
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        files()
+    }
+
+    fn change_count(&self) -> u64 {
+        // SAFETY: plain query.
+        u64::from(unsafe { GetClipboardSequenceNumber() })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_read_back_as_written() {
+        let paths = vec![std::path::PathBuf::from(r"C:\Users\a\notes.txt"), std::path::PathBuf::from(r"C:\Users\a\Photos")];
+        assert_eq!(read_drop_files(&drop_files(&paths)), paths);
+        assert_eq!(read_drop_files(&[]), Vec::<std::path::PathBuf>::new());
+    }
 
     #[test]
     fn cf_html_round_trips() {

@@ -1334,6 +1334,18 @@ function onControl(msg) {
     case 'updateAvailable':
       offerUpdate(msg);
       break;
+    case 'clipboardFiles': {
+      // Files copied on the computer: offer them here, as downloads.
+      const what = msg.names.length === 1 ? msg.names[0] : `${msg.names.length} files`;
+      log('info', 'files copied on the computer', { count: msg.names.length });
+      ui.toast({
+        text: `${what} copied on ${machineName(currentHost)}`,
+        icon: 'file',
+        timeout: 10_000,
+        action: { label: 'Download', run: () => control({ t: 'downloadClipboardFiles' }) },
+      });
+      break;
+    }
     case 'clipboard':
       log('info', 'mac clipboard changed', { length: msg.text.length, html: Boolean(msg.html), image: Boolean(msg.image) });
       lastMacClipboard = { text: msg.text, html: msg.html, image: Boolean(msg.image) };

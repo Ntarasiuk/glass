@@ -141,6 +141,44 @@ pub mod clip_files {
         }
     }
 
+    /// The files last copied on this computer, for a viewer to download, and the clipboard
+    /// change that holds the files a viewer pasted (not to offer them back).
+    static COPIED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    static OURS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    pub fn ours(change: u64) {
+        OURS.store(change, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn copied() -> Vec<PathBuf> {
+        COPIED.lock().unwrap().clone()
+    }
+
+    /// Tells viewers when files are copied on this computer (Finder, Explorer).
+    pub fn watch(clipboard: std::sync::Arc<dyn crate::media::Clipboard>, events: tokio::sync::broadcast::Sender<crate::control::ServerMsg>) {
+        if clipboard.change_count() == 0 {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut last = clipboard.change_count();
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let now = clipboard.change_count();
+                if now == last {
+                    continue;
+                }
+                last = now;
+                let files = clipboard.files();
+                *COPIED.lock().unwrap() = files.clone();
+                if files.is_empty() || now == OURS.load(std::sync::atomic::Ordering::Relaxed) {
+                    continue;
+                }
+                let names = files.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).collect();
+                let _ = events.send(crate::control::ServerMsg::ClipboardFiles { names });
+            }
+        });
+    }
+
     /// Whether `path` is a pasted file (not one saved to Downloads, to say so).
     pub fn holds(path: &Path) -> bool {
         path.starts_with(root())

@@ -140,6 +140,8 @@ pub enum ClientMsg {
         #[serde(default)]
         paste: bool,
     },
+    /// Send the files on the host's clipboard (as downloads; folders zipped).
+    DownloadClipboardFiles,
     /// Send the host clipboard's image (a `STREAM_CLIPBOARD` stream back, with this `id`).
     ClipboardImage {
         #[serde(default)]
@@ -350,6 +352,9 @@ pub enum ServerMsg {
     },
     /// The host clipboard changed: its text, rich text (HTML) if any, and whether it holds
     /// an image (fetched on demand with `clipboardImage`: it can be large).
+    /// Files were copied on the host (their names): the viewer can ask for them
+    /// (`DownloadClipboardFiles`).
+    ClipboardFiles { names: Vec<String> },
     Clipboard {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]

@@ -59,6 +59,19 @@ pub fn set_files(paths: &[std::path::PathBuf]) -> bool {
     pb.writeObjects(&NSArray::from_retained_slice(&urls))
 }
 
+/// The files on the clipboard, as Finder copies them (one file URL per item).
+pub fn files() -> Vec<std::path::PathBuf> {
+    let pb = NSPasteboard::generalPasteboard();
+    let Some(items) = pb.pasteboardItems() else { return Vec::new() };
+    items
+        .iter()
+        .filter_map(|item| item.stringForType(unsafe { objc2_app_kit::NSPasteboardTypeFileURL }))
+        .filter_map(|url| objc2_foundation::NSURL::URLWithString(&url))
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.path().map(|p| std::path::PathBuf::from(p.to_string())))
+        .collect()
+}
+
 fn png_from(data: &NSData) -> Option<objc2::rc::Retained<NSData>> {
     let rep = NSBitmapImageRep::imageRepWithData(data)?;
     unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
@@ -124,5 +137,13 @@ impl crate::media::Clipboard for SystemClipboard {
 
     fn set_files(&self, paths: &[std::path::PathBuf]) -> bool {
         set_files(paths)
+    }
+
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        files()
+    }
+
+    fn change_count(&self) -> u64 {
+        NSPasteboard::generalPasteboard().changeCount() as u64
     }
 }

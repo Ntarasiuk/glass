@@ -6,7 +6,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Viewer
 
-- **Paste files.** Files copied in Finder or Explorer on this device paste on the computer as files: paste into a folder there and they're copied in.
+- **Copy and paste files.** Files copied in Finder or Explorer on this device paste on the computer as files: paste into a folder there and they're copied in. Files copied on the computer are offered here as a download.
 - **Sharper over WebRTC.** Opened from glassdesk.dev, the viewer asked the computer for a whole new picture every second, which kept restarting Sharp text's refinement. It no longer does.
 
 ### Windows

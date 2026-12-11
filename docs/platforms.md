@@ -58,6 +58,7 @@ Windows shipped in 0.13.0 (beta); a ✅ there means it ran in a Windows 11 Arm V
 | Clipboard rich text (HTML) | ✅ | ❌ | ✅ CF_HTML | |
 | Clipboard images | ✅ | ✅ | ✅ PNG + bitmap | |
 | Paste files copied on the viewer | ✅ file URLs | 🧪 uri-list / GNOME list | 🧪 CF_HDROP | Viewer to computer: paste into a Finder/Explorer window to copy them there |
+| Files copied on the computer, offered to the viewer | ✅ | ❌ | 🧪 CF_HDROP | Downloaded on request; folders zipped |
 | File transfer, folders | ✅ | ✅ | ✅ | Windows: folders not yet tried |
 | File browser | ✅ | ✅ | ✅ | |
 | Move to Trash | ✅ | ✅ gio | ✅ Recycle Bin | |

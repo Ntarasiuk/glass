@@ -775,6 +775,14 @@ impl Clipboard for FakeClipboard {
         RICH.lock().unwrap().1.clone()
     }
 
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        HOST_FILES.lock().unwrap().1.clone()
+    }
+
+    fn change_count(&self) -> u64 {
+        HOST_FILES.lock().unwrap().0
+    }
+
     fn set_files(&self, paths: &[std::path::PathBuf]) -> bool {
         // What each holds, for tests to check what arrived.
         *CLIP_FILES.lock().unwrap() = paths
@@ -787,6 +795,8 @@ impl Clipboard for FakeClipboard {
 }
 
 static CLIP_FILES: Mutex<Vec<serde_json::Value>> = Mutex::new(Vec::new());
+/// Files "copied on the computer" (POST /test/clipboard/files), and a change count.
+static HOST_FILES: Mutex<(u64, Vec<std::path::PathBuf>)> = Mutex::new((1, Vec::new()));
 
 /// What tests read and write at /test/clipboard/rich (the image as base64).
 #[derive(serde::Serialize, serde::Deserialize, Default)]
@@ -845,7 +855,10 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
         )
         .route(
             "/test/clipboard/files",
-            get(|| async { axum::Json(CLIP_FILES.lock().unwrap().clone()) }),
+            get(|| async { axum::Json(CLIP_FILES.lock().unwrap().clone()) }).post(|axum::Json(paths): axum::Json<Vec<std::path::PathBuf>>| async move {
+                let mut files = HOST_FILES.lock().unwrap();
+                *files = (files.0 + 1, paths);
+            }),
         )
         .route(
             "/test/clipboard",
