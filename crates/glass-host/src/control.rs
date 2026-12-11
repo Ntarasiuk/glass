@@ -110,6 +110,8 @@ pub enum ClientMsg {
     },
     /// A shell on the host. Owner only.
     Term(crate::terminal::ClientTerm),
+    /// A TCP tunnel to a port the host can reach. Owner only.
+    Tunnel(crate::tunnel::ClientTunnel),
     /// Chats with coding agents on the host (Claude Code). Owner only.
     Chats(crate::chats::ClientChat),
     /// Start or stop recording this session's video on the host. Owner only.
@@ -317,6 +319,7 @@ pub enum ServerMsg {
     Annotate { sender: u64, stroke: serde_json::Value },
     AnnotateClear { sender: u64 },
     Term(crate::terminal::ServerTerm),
+    Tunnel(crate::tunnel::ServerTunnel),
     Chats(crate::chats::ServerChat),
     /// The video codec changed; a keyframe in the new codec follows.
     Codec { codec: &'static str },
@@ -450,6 +453,8 @@ pub struct Features {
     pub support: bool,
     /// The viewer may draw the pointer itself (`localCursor`).
     pub cursor: bool,
+    /// TCP tunnels (`tunnel`): owners, wherever the terminal is allowed.
+    pub tunnels: bool,
 }
 
 /// Header that follows the `STREAM_FILE` tag in either direction.

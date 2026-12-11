@@ -42,6 +42,7 @@ Features:
 - **One window.** Stream a single app's window instead of the whole display (macOS).
 - **Terminal and ports.** A shell on the computer inside the viewer, and its local web servers (`/fwd/3000/`) opened from your tailnet.
 - **Recording.** Record sessions to MP4 on the computer, per session or always, each display shown to its own file.
+- **Tunnels.** `glass tunnel <computer> 5432` makes a port on your computer reach one on another you own (or, with `--to`, a machine on its network), on the tailnet or from anywhere. `glass tunnel <computer> --rdp` opens Remote Desktop to a Windows PC through Glass.
 - **Microphone and controllers.** Your microphone reaches the computer, so its apps hear you (on a Mac through Glass Microphone, a small audio driver Glass installs with one password prompt). Game controllers reach Linux hosts, and Windows hosts with the free ViGEmBus driver.
 - **Keyboards per machine.** ⌘↔Ctrl, PC-keyboard and ⌘/⌥ swaps are remembered for each computer; an optional shortcut bar puts Mac shortcuts one tap away.
 - **Power.** Wake a sleeping machine (Wake-on-LAN), restart Glass or the whole computer and reconnect.
@@ -500,6 +501,8 @@ glass status [--json]        Is the service running? Capturing? Permissions? Rea
 glass link [--for 24h]   One-time magic link (and QR code), working from any network (WebRTC via glassdesk.dev)
 glass link --tailnet     The same, only for devices on your tailnet
 glass link --view-only --no-files --no-clipboard --ask --passkey   Links with limits
+glass tunnel <computer> <port> [--local N] [--to host]   A port here reaching one there (owner only)
+glass tunnel <computer> --rdp   Remote Desktop to it, through Glass
 glass link --list        Devices let in with links, with ids
 glass link --revoke [id] Cut off one device, or every device let in with a magic link
 glass viewers [--json]   Who's connected now

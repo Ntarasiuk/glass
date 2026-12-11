@@ -80,6 +80,7 @@ mod testmode;
 mod text_focus;
 mod thumbs;
 mod unattended;
+mod tunnel;
 mod update;
 mod viewers;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -342,6 +343,27 @@ enum Command {
         size: String,
         #[arg(long, default_value_t = 6)]
         seconds: u64,
+    },
+    /// Forward a port here to one on another computer running Glass (you must be its owner),
+    /// on the tailnet or from anywhere: `glass tunnel studio 5432`, `glass tunnel pc --rdp`.
+    Tunnel {
+        /// The computer: a tailnet name, an address, or a Glass link.
+        computer: String,
+        /// The port there (3389 with --rdp).
+        port: Option<u16>,
+        /// The port here (default: a free one).
+        #[arg(long, default_value_t = 0)]
+        local: u16,
+        /// Reach this address from that computer instead of the computer itself (a printer,
+        /// another machine on its network).
+        #[arg(long)]
+        to: Option<String>,
+        /// Remote Desktop: port 3389, and open this computer's Remote Desktop client at it.
+        #[arg(long)]
+        rdp: bool,
+        /// That computer's access token (`glass token` there), if this device isn't on its tailnet.
+        #[arg(long)]
+        token: Option<String>,
     },
     /// Connect to a computer the way the app's viewer does, without a window, and report
     /// what arrived (frames decoded, delay). For testing the native viewer.
@@ -1383,6 +1405,10 @@ async fn async_main(args: Args) -> Result<()> {
             let key = remote::HostKey::load_or_create()?;
             println!("{}/app/#r={}", remote::base().trim_end_matches('/'), key.public());
             Ok(())
+        }
+        Some(Command::Tunnel { computer, port, local, to, rdp, token }) => {
+            let port = port.or(rdp.then_some(3389)).context("which port there? e.g. glass tunnel studio 5432")?;
+            viewer::tunnel::run(computer, token.clone(), port, *local, to.clone(), *rdp).await
         }
         Some(Command::ViewerProbe { target, seconds, token, input, save, sharp, click, keys, controls }) => viewer::probe(target, token.clone(), *seconds, *input, save.clone(), *sharp, *click, keys.clone().map(|k| k.replace("\\n", "\n").replace("\\t", "\t")), controls.clone()).await,
         #[cfg(any(target_os = "macos", windows))]

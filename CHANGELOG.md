@@ -29,6 +29,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Every display is recorded.** With All displays, each display goes to its own file ("… display 2.mp4"); before, only the first was recorded.
 
+### Tunnels
+
+- **`glass tunnel`.** Forward a port here to one on a computer you own (a database, a dev server, another machine on its network), on the tailnet or from anywhere. `--rdp` opens Remote Desktop to a Windows PC through it.
+
 ## 0.22.3
 
 December 10, 2026

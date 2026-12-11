@@ -1504,6 +1504,7 @@ async fn control(
         support: crate::support::is_host()
             || matches!(&auth, Auth::Guest { scope, .. } if scope.support),
         cursor: crate::cursor::active(),
+        tunnels: terminal && perms.owner,
     };
     // Someone other than the owner is in: worth a notification on the owner's devices.
     if !perms.owner {
@@ -1620,6 +1621,7 @@ async fn control(
     });
 
     let mut term = crate::terminal::Session::default();
+    let mut tunnels = crate::tunnel::Tunnels::default();
     if perms.owner && terminal {
         crate::chats::follow(ctx.ctl_tx.clone());
     }
@@ -2129,6 +2131,9 @@ async fn control(
                     refuse(&format!("{e:#}"));
                 }
             }
+            ClientMsg::Tunnel(_) if guest => refuse(OWNER_ONLY),
+            ClientMsg::Tunnel(_) if !terminal => refuse("Tunnels are turned off on this computer by its organization."),
+            ClientMsg::Tunnel(msg) => tunnels.handle(msg, ctx.ctl_tx.clone()),
             ClientMsg::Chats(_) if guest => refuse(OWNER_ONLY),
             ClientMsg::Chats(_) if !terminal => refuse("Agent chats are turned off on this computer by its organization."),
             ClientMsg::Chats(msg) => {
