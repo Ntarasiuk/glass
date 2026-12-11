@@ -436,7 +436,12 @@ enum Command {
         json: bool,
     },
     /// Let a waiting connection in (the oldest, without an id).
-    Allow { id: Option<u64> },
+    Allow {
+        id: Option<u64>,
+        /// To watch only: no input, clipboard or files.
+        #[arg(long)]
+        view_only: bool,
+    },
     /// Turn a waiting connection away (the oldest, without an id).
     Deny { id: Option<u64> },
     /// Send a message to everyone viewing.
@@ -726,8 +731,8 @@ fn config_cli(key: Option<&str>, value: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `glass allow|deny [id]`.
-fn decide_cli(id: Option<u64>, allow: bool) -> Result<()> {
+/// `glass allow [--view-only]|deny [id]`.
+fn decide_cli(id: Option<u64>, allow: bool, view_only: bool) -> Result<()> {
     let id = match id {
         Some(id) => id,
         None => {
@@ -737,9 +742,9 @@ fn decide_cli(id: Option<u64>, allow: bool) -> Result<()> {
                 .ok_or_else(|| anyhow::anyhow!("nobody is waiting to connect"))?
         }
     };
-    let reply = ipc::call(&ipc::Request::Decide { id, allow })?;
+    let reply = ipc::call(&ipc::Request::Decide { id, allow, view_only })?;
     anyhow::ensure!(reply["ok"] == true, "no waiting connection {id}");
-    println!("{}", if allow { "Allowed." } else { "Denied." });
+    println!("{}", if !allow { "Denied." } else if view_only { "Allowed to watch only." } else { "Allowed." });
     Ok(())
 }
 
@@ -1217,8 +1222,8 @@ async fn async_main(args: Args) -> Result<()> {
             }
             Ok(())
         }
-        Some(Command::Allow { id }) => decide_cli(*id, true),
-        Some(Command::Deny { id }) => decide_cli(*id, false),
+        Some(Command::Allow { id, view_only }) => decide_cli(*id, true, *view_only),
+        Some(Command::Deny { id }) => decide_cli(*id, false, false),
         #[cfg(any(target_os = "macos", windows))]
         Some(Command::Mic { action }) => {
             match action.as_str() {

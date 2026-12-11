@@ -254,7 +254,10 @@ async function refresh() {
     $('pending').replaceChildren(...state.pending.map((p) => row(p.who, '', button('Allow', async () => {
       await api('decide', { method: 'POST', body: { id: p.id, allow: true } });
       refresh();
-    }, 'solid', `Allow ${p.who}`), button('Deny', async () => {
+    }, 'solid', `Allow ${p.who}`), button('View only', async () => {
+      await api('decide', { method: 'POST', body: { id: p.id, allow: true, view_only: true } });
+      refresh();
+    }, 'outline', `Let ${p.who} watch only`), button('Deny', async () => {
       await api('decide', { method: 'POST', body: { id: p.id, allow: false } });
       refresh();
     }, 'destructive', `Deny ${p.who}`))));

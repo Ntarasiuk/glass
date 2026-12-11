@@ -807,6 +807,8 @@ struct KindQuery {
 struct DecideQuery {
     id: Option<u64>,
     allow: bool,
+    #[serde(default)]
+    view_only: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -894,7 +896,7 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
                 |Query(q): Query<DecideQuery>| async move {
                     // No id: the oldest waiting request.
                     let id = q.id.or_else(|| crate::approval::pending().first().map(|r| r.id));
-                    let ok = id.is_some_and(|id| crate::approval::decide(id, q.allow));
+                    let ok = id.is_some_and(|id| crate::approval::decide_as(id, q.allow, q.view_only));
                     Json(serde_json::json!({"ok": ok}))
                 },
             ),

@@ -4,6 +4,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ## Unreleased
 
+### Letting people in
+
+- **Let someone in to watch only.** The prompt that asks whether to let a viewer in has **View only** next to Allow and Deny (also in the Glass app, the admin page, and `glass allow --view-only`): they see the screen, with no mouse, keyboard, clipboard or files.
+
 ### Viewer
 
 - **Sharper over WebRTC.** Opened from glassdesk.dev, the viewer asked the computer for a whole new picture every second, which kept restarting Sharp text's refinement. It no longer does.
