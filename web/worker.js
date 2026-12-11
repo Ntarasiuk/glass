@@ -718,7 +718,7 @@ function tick() {
     attemptAt = performance.now();
     try { transport.close(); } catch {}
   }
-  if (!sawFrame && transport && visible && streams[0]) log('info', 'waiting for first picture', { rtt: Math.round(rttMs), control: controlBytes, ...streams[0].waitingState() });
+  if (!sawFrame && transport && visible && streams[0] && streamCount > 0) log('info', 'waiting for first picture', { rtt: Math.round(rttMs), control: controlBytes, ...streams[0].waitingState() });
   const silence = sawFrame ? SILENCE_TIMEOUT_MS : FIRST_SILENCE_TIMEOUT_MS;
   if (kill && performance.now() - lastRxMs > silence) {
     kill(`no data for ${silence} ms`);

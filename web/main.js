@@ -933,6 +933,8 @@ function showStreams(count) {
     for (let i = 0; i < count; i++) videoFor(i);
     videos.forEach((v, i) => v.classList.toggle('hidden', i >= count));
     canvases.forEach((c) => c.classList.add('hidden'));
+    // The worker decodes nothing now: its canvas stream would ask for keyframes forever.
+    worker.postMessage({ type: 'streams', count: 0 });
     return;
   }
   videos.forEach((v) => v.classList.add('hidden'));
