@@ -6,6 +6,7 @@
 //! on screen; what's in front of it shows). Coordinates are physical pixels: the process
 //! is per-monitor DPI aware.
 
+mod hdr;
 mod mf;
 mod top_windows;
 
@@ -25,11 +26,11 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice, ID3D11Device,
     ID3D11DeviceContext, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_NOT_FOUND, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
-    DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO, DXGI_OUTPUT_DESC, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1,
+    DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTDUPL_POINTER_SHAPE_INFO, DXGI_OUTPUT_DESC, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutput5,
     IDXGIOutputDuplication, IDXGIResource,
 };
 use windows::core::{BOOL, Interface};
@@ -286,6 +287,8 @@ struct Duplicator {
     _device: ID3D11Device,
     context: ID3D11DeviceContext,
     dup: IDXGIOutputDuplication,
+    /// An HDR display's desktop (scRGB) turned into SDR.
+    hdr: Option<hdr::ToneMap>,
     staging: Option<ID3D11Texture2D>,
     /// The desktop image's size as scanned out (on its side for a portrait display).
     width: usize,
@@ -335,13 +338,27 @@ impl Duplicator {
             )
             .context("D3D11CreateDevice")?;
             let (device, context) = (device.context("no device")?, context.context("no context")?);
-            let dup = output.DuplicateOutput(&device).context("DuplicateOutput")?;
+            // Asking for FP16 too gets an HDR display's desktop as it is (scRGB), to turn
+            // into SDR here; without, Windows' own conversion looks washed out.
+            let dup = match output.cast::<IDXGIOutput5>() {
+                Ok(output5) => output5
+                    .DuplicateOutput1(&device, 0, &[DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT])
+                    .or_else(|_| output.DuplicateOutput(&device)),
+                Err(_) => output.DuplicateOutput(&device),
+            }
+            .context("DuplicateOutput")?;
             let desc = dup.GetDesc();
+            let hdr = if desc.ModeDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT {
+                Some(hdr::ToneMap::new(&device, &context, device_name)?)
+            } else {
+                None
+            };
             Ok(Self {
                 display,
                 _device: device,
                 context,
                 dup,
+                hdr,
                 staging: None,
                 width: desc.ModeDesc.Width as usize,
                 height: desc.ModeDesc.Height as usize,
@@ -439,7 +456,13 @@ impl Duplicator {
         if info.LastPresentTime != 0
             && let Some(resource) = resource
         {
-            let texture: ID3D11Texture2D = resource.cast()?;
+            let mut texture: ID3D11Texture2D = resource.cast()?;
+            if let Some(hdr) = &mut self.hdr {
+                texture = hdr.run(&texture).map_err(|e| {
+                    warn!("display {}: HDR: {e:#}", self.display);
+                    windows::core::Error::from(windows::Win32::Foundation::E_FAIL)
+                })?;
+            }
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             // SAFETY: desc is a plain out-parameter.
             unsafe { texture.GetDesc(&mut desc) };
