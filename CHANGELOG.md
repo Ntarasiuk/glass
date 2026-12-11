@@ -37,6 +37,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Transfers survive a lost connection.** A file being sent to the computer, or fetched from its file browser over a link from anywhere, carries on where it stopped after reconnecting instead of failing.
 
+### Calls
+
+- **Talk with the person at the computer.** The phone button starts a call: your voice on its speakers, its microphone back to you with echo cancellation. Mac hosts, owners only; the person there is told when it starts and ends.
+
 ## 0.22.3
 
 December 10, 2026

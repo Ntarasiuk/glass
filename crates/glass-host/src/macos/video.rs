@@ -174,6 +174,10 @@ impl Video {
         audio: AudioPackets,
     ) -> Self {
         let audio = Arc::new(Mutex::new(Packetizer::new(audio)));
+        crate::voice::on_heard({
+            let audio = audio.clone();
+            move || audio.lock().unwrap().fill_silence()
+        });
         let bitrate = std::sync::atomic::AtomicU32::new(config.bitrate as u32);
         Self {
             config,

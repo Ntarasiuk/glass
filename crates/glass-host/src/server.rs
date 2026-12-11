@@ -1506,6 +1506,7 @@ async fn control(
         cursor: crate::cursor::active(),
         tunnels: terminal && perms.owner,
         resume: true,
+        voice: perms.owner && crate::voice::supported(),
     };
     // Someone other than the owner is in: worth a notification on the owner's devices.
     if !perms.owner {
@@ -1628,6 +1629,7 @@ async fn control(
     }
     // This viewer's microphone: let go of however the session ends.
     let mut mic = crate::mic::Session::new(ctx.mic_on.clone());
+    let mut voice = crate::voice::Session::new(ctx.mic_on.clone(), device.clone());
     let refuse = |msg: &str| {
         let _ = ctx.ctl_tx.send(ServerMsg::Error { msg: msg.into() });
     };
@@ -2128,6 +2130,14 @@ async fn control(
                     }
                 });
             }
+            ClientMsg::Voice { .. } if guest => refuse(OWNER_ONLY),
+            ClientMsg::Voice { on } => {
+                if let Err(e) = voice.set(on) {
+                    refuse(&format!("{e:#}"));
+                }
+            }
+            // In a call the voice goes to the speakers, not a microphone.
+            ClientMsg::Mic { .. } if voice.on() => {}
             ClientMsg::Mic { .. } if !perms.input => refuse("This link is view only."),
             ClientMsg::Mic { on } => {
                 mic.set(on);
