@@ -375,7 +375,7 @@ impl Session {
 
     /// Lets someone in, or not.
     pub fn decide(&self, id: u64, allow: bool) -> Result<()> {
-        crate::ipc::call(&crate::ipc::Request::Decide { id, allow })?;
+        crate::ipc::call(&crate::ipc::Request::Decide { id, allow, view_only: false })?;
         Ok(())
     }
 

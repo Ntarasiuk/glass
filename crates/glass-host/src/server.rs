@@ -1095,8 +1095,14 @@ async fn control(
                 let answer = crate::approval::ask(format!("{device} · {} ({peer})", from.describe())).await;
                 drop(asking);
                 let granted = match answer {
-                    crate::approval::Answer::Allowed => {
-                        crate::access::grant_standing_pass(&access_file, crate::nearby::GRANT, crate::access::Scope::default(), &device)
+                    crate::approval::Answer::Allowed | crate::approval::Answer::ViewOnly => {
+                        let scope = crate::access::Scope {
+                            view_only: answer == crate::approval::Answer::ViewOnly,
+                            files: answer == crate::approval::Answer::Allowed,
+                            clipboard: answer == crate::approval::Answer::Allowed,
+                            ..Default::default()
+                        };
+                        crate::access::grant_standing_pass(&access_file, crate::nearby::GRANT, scope, &device)
                             .map_err(|e| warn!("{peer}: couldn't make a pass: {e:#}"))
                             .ok()
                     }
@@ -1264,7 +1270,11 @@ async fn control(
             who.truncate(cut); // drop "· just now"
         }
         let answer = crate::approval::ask(who).await;
-        if answer != crate::approval::Answer::Allowed {
+        if answer == crate::approval::Answer::ViewOnly {
+            // Let in to watch: whatever the pass or token allowed, nothing more than seeing.
+            perms = control::Perms { input: false, clipboard: false, files: false, owner: false };
+        }
+        if !answer.lets_in() {
             // A guest told no doesn't get to ask again with the same pass; and whoever isn't
             // the owner doesn't get to keep asking.
             let mut ended = false;

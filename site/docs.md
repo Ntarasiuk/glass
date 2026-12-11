@@ -338,7 +338,7 @@ glass fleet manage off           Forget every passkey; stop all actions
 - `--view-only`: watch only; no mouse, keyboard or controllers.
 - `--no-files`, `--no-clipboard`: no file transfer, no copy and paste.
 - `--for 1h`: how long the device's pass lasts (default 24 hours).
-- `--ask`: the person at the computer allows each connection, from a notification or with `glass allow` / `glass deny`. `glass config ask-guests on` asks for every guest; `ask-everyone on` asks for everyone.
+- `--ask`: the person at the computer allows each connection, from a notification or with `glass allow` / `glass deny`. **View only** (or `glass allow --view-only`) lets them watch, with no mouse, keyboard, clipboard or files. `glass config ask-guests on` asks for every guest; `ask-everyone on` asks for everyone.
 - `--passkey`: the device registers a passkey on first use and must use it every time, so a copied link is useless on another device.
 
 `glass link --list` shows the devices let in by links, each with an id; `glass link --revoke <id>` cuts off one. `glass viewers` shows who's connected now and `glass kick [id]` ends a session. `glass log` is the connection history: who, when, how, and for how long.
