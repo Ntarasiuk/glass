@@ -52,6 +52,10 @@ pub struct Settings {
     /// More host names the web server answers for (`.example.com` covers its subdomains),
     /// besides IP addresses, localhost and this computer's own names (see origin.rs).
     pub allowed_hosts: Vec<String>,
+    /// Only viewers from these addresses or ranges (`203.0.113.7`, `192.168.1.0/24`,
+    /// `100.64.0.0/10` for a tailnet) may connect; this computer itself always may. Empty:
+    /// any address.
+    pub allow_from: Vec<String>,
     /// More sites (`https://app.example.com`) whose pages may call this computer.
     pub allowed_origins: Vec<String>,
     /// Single sign-on (OpenID Connect): the provider, e.g. https://accounts.google.com.
@@ -244,6 +248,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("name", "name shown in the viewer"),
     ("accent", "viewer accent colour, e.g. #ff8800"),
     ("relay", "self-hosted remote-access server, e.g. https://glass.example.com"),
+    ("allow-from", "only viewers from these addresses or ranges, comma-separated, e.g. 192.168.1.0/24,100.64.0.0/10 (empty: any)"),
     ("allowed-hosts", "more names this computer is opened at, e.g. glass.example.com or .example.com (behind your own proxy)"),
     ("allowed-origins", "sites whose pages may call this computer, e.g. https://app.example.com"),
     ("oidc-issuer", "single sign-on provider, e.g. https://accounts.google.com"),
@@ -305,6 +310,37 @@ fn list(value: &str) -> Vec<String> {
         .collect()
 }
 
+/// An address or a CIDR range: the network and its prefix length.
+fn parse_range(s: &str) -> Option<(std::net::IpAddr, u8)> {
+    let (ip, bits) = match s.split_once('/') {
+        Some((ip, bits)) => (ip.parse::<std::net::IpAddr>().ok()?, bits.parse::<u8>().ok()?),
+        None => {
+            let ip = s.parse::<std::net::IpAddr>().ok()?;
+            (ip, if ip.is_ipv4() { 32 } else { 128 })
+        }
+    };
+    (bits <= if ip.is_ipv4() { 32 } else { 128 }).then_some((ip, bits))
+}
+
+/// Whether `ip` may connect under `allow_from` (empty: anyone; this computer: always).
+pub fn address_allowed(allow_from: &[String], ip: std::net::IpAddr) -> bool {
+    let ip = ip.to_canonical();
+    if allow_from.is_empty() || ip.is_loopback() {
+        return true;
+    }
+    allow_from.iter().filter_map(|r| parse_range(r)).any(|(net, bits)| match (net, ip) {
+        (std::net::IpAddr::V4(n), std::net::IpAddr::V4(a)) => {
+            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+            u32::from(n) & mask == u32::from(a) & mask
+        }
+        (std::net::IpAddr::V6(n), std::net::IpAddr::V6(a)) => {
+            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+            u128::from(n) & mask == u128::from(a) & mask
+        }
+        _ => false,
+    })
+}
+
 fn show_bool(b: bool) -> String {
     if b { "on" } else { "off" }.into()
 }
@@ -342,6 +378,7 @@ impl Settings {
             "accent" => self.accent.clone().unwrap_or_default(),
             "relay" => self.relay.clone().unwrap_or_default(),
             "allowed-hosts" => self.allowed_hosts.join(","),
+            "allow-from" => self.allow_from.join(","),
             "allowed-origins" => self.allowed_origins.join(","),
             "oidc-issuer" => self.oidc_issuer.clone().unwrap_or_default(),
             "oidc-client-id" => self.oidc_client_id.clone().unwrap_or_default(),
@@ -459,6 +496,13 @@ impl Settings {
                 self.oidc_client_id = (!value.is_empty()).then(|| value.to_string());
             }
             "oidc-client-secret" => save_oidc_secret(value)?,
+            "allow-from" => {
+                let ranges = list(value);
+                for r in &ranges {
+                    anyhow::ensure!(parse_range(r).is_some(), "{r} isn't an address or range; use e.g. 203.0.113.7 or 192.168.1.0/24");
+                }
+                self.allow_from = ranges;
+            }
             "allowed-hosts" => {
                 let hosts = list(value);
                 for h in &hosts {
@@ -596,6 +640,25 @@ pub fn recordings_dir(s: &Settings) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allow_from_matches_addresses_and_ranges() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let list = vec!["192.168.1.0/24".to_string(), "203.0.113.7".into(), "2001:db8::/32".into()];
+        assert!(address_allowed(&[], ip("8.8.8.8")), "empty: anyone");
+        assert!(address_allowed(&list, ip("192.168.1.42")));
+        assert!(!address_allowed(&list, ip("192.168.2.1")));
+        assert!(address_allowed(&list, ip("203.0.113.7")));
+        assert!(!address_allowed(&list, ip("203.0.113.8")));
+        assert!(address_allowed(&list, ip("2001:db8::1")));
+        assert!(address_allowed(&list, ip("::ffff:192.168.1.9")), "IPv4 as IPv6");
+        assert!(address_allowed(&list, ip("127.0.0.1")), "this computer");
+        let mut s = Settings::default();
+        assert!(s.assign("allow-from", "10.0.0.0/8, 100.64.0.0/10").is_ok());
+        assert_eq!(s.allow_from, vec!["10.0.0.0/8", "100.64.0.0/10"]);
+        assert!(s.assign("allow-from", "10.0.0.0/33").is_err());
+        assert!(s.assign("allow-from", "example.com").is_err());
+    }
 
     #[test]
     fn set_and_get_round_trip() {
