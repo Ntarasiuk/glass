@@ -25,6 +25,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Lock when the last viewer leaves, and a plain wallpaper while viewed.** `glass config lock-on-leave on` and `glass config plain-wallpaper on`.
 
+### Recording
+
+- **Every display is recorded.** With All displays, each display goes to its own file ("… display 2.mp4"); before, only the first was recorded.
+
 ## 0.22.3
 
 December 10, 2026
