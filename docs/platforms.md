@@ -19,7 +19,7 @@ Windows shipped in 0.13.0 (beta); a ✅ there means it ran in a Windows 11 Arm V
 | Software H.264 (OpenH264) | — | ✅ | ✅ | |
 | Up to 120 fps | ✅ | 🧪 with VA-API/NVENC (OpenH264: 60) | 🧪 with hardware encode | |
 | HEVC, sharp text 4:2:2 | ✅ | ❌ | ❌ | |
-| Lossless 4:4:4 still picture | ✅ | ✅ | 🧪 | |
+| Lossless 4:4:4 still picture | ✅ | ✅ | ✅ | Windows: checked in the VM (OpenH264), `windows-vm/sharp.vm.mjs` |
 | Display P3 | ✅ | — | ❌ | |
 | Agent screenshots | ✅ | ✅ | ✅ | |
 | Display previews | ✅ | ✅ | 🧪 | Windows: the test VM has one display |

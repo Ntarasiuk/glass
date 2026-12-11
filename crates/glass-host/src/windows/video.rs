@@ -975,6 +975,7 @@ fn encode_loop(
 ) {
     let mut encoder: Option<VideoEncoder> = None;
     let mut applied_bitrate = 0;
+    let mut logged_fps = 0; // the frame rate last logged (it changes with Sharp text)
     let mut last: Option<(Frame, Captured)> = None;
     // The latest picture hasn't been encoded yet (it came sooner than the frame rate allows).
     let mut unsent = false;
@@ -1160,7 +1161,12 @@ fn encode_loop(
         let enc = encoder.as_mut().unwrap();
         let target = monitor.bitrate.load(Ordering::Relaxed);
         // Sharp text: fewer, finer frames (rate::paced), without a new encoder (a keyframe).
-        let (fps_now, asked) = crate::rate::paced(target, enc.fps(), crate::sharp::active());
+        let sharp = crate::sharp::active();
+        let (fps_now, asked) = crate::rate::paced(target, enc.fps(), sharp);
+        if fps_now != logged_fps {
+            logged_fps = fps_now;
+            info!("encoding at up to {fps_now} fps{}", if sharp { " (sharp text: fewer, finer frames)" } else { "" });
+        }
         if asked != applied_bitrate {
             enc.set_bitrate(asked);
             applied_bitrate = asked;
