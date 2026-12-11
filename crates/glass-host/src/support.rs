@@ -788,7 +788,9 @@ mod stop_tests {
         holder.lock().unwrap();
         assert!(lock_held(&path), "its process is running");
         drop(holder);
-        assert!(!lock_held(&path), "its process is gone; whatever has that id now isn't it");
+        // A test forking at the same moment briefly shares the lock until its child execs.
+        let released = (0..50).any(|_| !lock_held(&path) || { std::thread::sleep(Duration::from_millis(20)); false });
+        assert!(released, "its process is gone; whatever has that id now isn't it");
         std::fs::remove_file(&path).unwrap();
     }
 }
