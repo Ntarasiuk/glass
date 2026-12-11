@@ -29,6 +29,10 @@ pub struct Settings {
     /// Blank this computer's screen and block its keyboard and mouse while someone is
     /// connected (privacy mode).
     pub privacy: bool,
+    /// Lock this computer once the last viewer leaves.
+    pub lock_on_leave: bool,
+    /// A plain background in place of the wallpaper while anyone is viewing.
+    pub plain_wallpaper: bool,
     /// Prefer HEVC over H.264 when every viewer can decode it.
     pub hevc: bool,
     /// Stay awake with the lid closed while on power, so a closed MacBook can still be
@@ -229,6 +233,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("record", "on/off: record every session"),
     ("recordings-dir", "folder for recordings"),
     ("privacy", "on/off: blank this screen and block local input while viewed"),
+    ("lock-on-leave", "on/off: lock this computer when the last viewer leaves"),
+    ("plain-wallpaper", "on/off: a plain background instead of the wallpaper while viewed"),
     ("hevc", "on/off: use HEVC when every viewer supports it"),
     (
         "lid-awake",
@@ -356,6 +362,8 @@ impl Settings {
             "record" => show_bool(self.record),
             "recordings-dir" => recordings_dir(self).display().to_string(),
             "privacy" => show_bool(self.privacy),
+            "lock-on-leave" => show_bool(self.lock_on_leave),
+            "plain-wallpaper" => show_bool(self.plain_wallpaper),
             "hevc" => show_bool(self.hevc),
             "lid-awake" => show_bool(self.lid_awake),
             "agent-shell" => show_bool(self.agent_shell),
@@ -421,6 +429,8 @@ impl Settings {
                 self.recordings_dir = (!value.is_empty()).then(|| PathBuf::from(value))
             }
             "privacy" => self.privacy = on_off(value)?,
+            "lock-on-leave" => self.lock_on_leave = on_off(value)?,
+            "plain-wallpaper" => self.plain_wallpaper = on_off(value)?,
             "hevc" => self.hevc = on_off(value)?,
             "lid-awake" => {
                 let on = on_off(value)?;

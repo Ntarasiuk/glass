@@ -133,6 +133,8 @@ pub async fn run(
         crate::now_playing::watch(shared.events.clone());
         // Files copied here, for viewers to take.
         files::clip_files::watch(shared.clipboard.clone(), shared.events.clone());
+        // A plain wallpaper while viewed, and locking once everyone's left (if asked for).
+        crate::unattended::watch();
         // A Remote Desktop session that loses its client loses its screen: say so.
         #[cfg(windows)]
         crate::platform::rdp::watch(shared.events.clone());

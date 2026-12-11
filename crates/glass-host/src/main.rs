@@ -79,6 +79,7 @@ mod tailscale;
 mod testmode;
 mod text_focus;
 mod thumbs;
+mod unattended;
 mod update;
 mod viewers;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
