@@ -2,7 +2,7 @@
 path: /vs/rustdesk
 title: Glass vs RustDesk: two open-source remote desktops compared
 label: Glass vs RustDesk
-description: Glass and RustDesk are both free and open source, and both host on Windows, Mac and Linux. How they differ: browser access, Wayland, codecs, self-hosting, teams and latency.
+description: Glass and RustDesk are both free, open source hosts for Windows, Mac and Linux. How they differ: browser access, Wayland, codecs, self-hosting, teams, latency.
 order: 12
 ---
 
