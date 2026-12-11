@@ -34,7 +34,7 @@ export const recorderTag = (rec: RecordingSettings) => `<script defer src="${REC
 /** The recorder, from the dashboard's build, cached at the edge for 10 minutes (a dashboard deploy reaches sites that fast). */
 export async function recorderScript(env: AgentLensEnv, ctx: ExecutionContext): Promise<Response> {
   if (!env.AL_DASHBOARD) return new Response("", { status: 404 });
-  const key = new Request("https://agentlens.cache/rec.js");
+  const key = new Request("https://agentlens.cache/rec.js?v=2");
   let res = await caches.default.match(key);
   if (!res) {
     const up = await fetch(new URL("/rec.js", env.AL_DASHBOARD), { signal: AbortSignal.timeout(4000) }).catch(() => null);
