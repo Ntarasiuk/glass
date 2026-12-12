@@ -3,15 +3,15 @@ import { signToken, visitorId } from "./crypto.ts";
 import { aiSource, hostOf } from "./referrer.ts";
 import type { Verdict } from "./taxonomy.ts";
 import { packClient, parseClient } from "./ua.ts";
-import { BEACON_JS } from "./beacon.ts";
+import { BEACON_JS, EARLY_JS } from "./beacon.ts";
 import { handleBeacon } from "./beacon-handler.ts";
 import { verifyIdentity } from "./identity.ts";
 import { geoOf, logErr, projectOf, write, type AgentLensEnv, type ObserveOptions } from "./shared.ts";
-import { assign } from "./variants.ts";
+import { assign, visitContext } from "./variants.ts";
 import { pickSurvey } from "./surveys.ts";
-import { applyVariant, configFor, configLoaded } from "./edge.ts";
+import { applyVariant, configFor, configNow, warmConfig, type SiteConfig } from "./edge.ts";
 import { isIgnored } from "./ip.ts";
-import { surveyTag } from "./survey.ts";
+import { SURVEY_JS, SURVEY_SCRIPT, surveyTag } from "./survey.ts";
 import { handleRecording, recorded, recorderScript, recorderTag, REC_SCRIPT, REC_UPLOAD } from "./recording.ts";
 
 export type { AgentLensEnv, ObserveOptions };
@@ -31,6 +31,7 @@ export async function observe(req: Request, env: AgentLensEnv, ctx: ExecutionCon
   if (!env.AL_SECRET) return next(req);
   const url = new URL(req.url);
   if (url.pathname === BEACON_PATH) return beaconScript();
+  if (url.pathname === SURVEY_SCRIPT) return script(SURVEY_JS);
   if (url.pathname === EVENT_PATH) return handleBeacon(req, env, ctx, opts);
   if (url.pathname === TOKEN_PATH) return freshToken(req, env.AL_SECRET, url.hostname);
   if (url.pathname === REC_SCRIPT) return recorderScript(env, ctx);
@@ -49,8 +50,14 @@ export async function observe(req: Request, env: AgentLensEnv, ctx: ExecutionCon
     console.error(JSON.stringify({ msg: "classify_failed", err: String(err) }));
   }
 
+  // On a fresh Worker instance the site's config loads alongside the origin request, never after it.
+  const host = projectOf(url.hostname);
+  const warm = warmConfig(env, host, ctx).catch(() => configFor(env, host, ctx));
   const res = await next(req);
   if (!verdict) return res; // analytics must never break the site
+  // `?al_off=<key>`: an operator's side-by-side speed check. That page view goes out untouched and isn't recorded.
+  const off = url.searchParams.get("al_off");
+  if (off && (await bypassed(off, await warm))) return res;
 
   const ms = Date.now() - started;
   const ctype = res.headers.get("content-type") ?? "";
@@ -70,6 +77,12 @@ export async function observe(req: Request, env: AgentLensEnv, ctx: ExecutionCon
 
   if (!isHtml || res.status !== 200 || env.INJECT === "false" || req.method !== "GET" || NO_INJECT.test(url.pathname)) return res;
   try {
+    const { tests, surveys, rec, inject } = await configNow(env, host, ctx, warm);
+    const person = verdict.cls === "human" || verdict.cls === "agentic_browser";
+    let vid = "";
+    const who = async () => (vid ||= await visitorId(env.AL_SECRET ?? "", host, req.headers.get("cf-connecting-ip") ?? "", req.headers.get("user-agent") ?? ""));
+    // Beacon share below 100% (a gradual rollout, or 0 = kill switch): the rest get the origin's page untouched.
+    if (inject < 1 && (inject <= 0 || share(await who()) >= inject)) return res;
     const token = await signToken(env.AL_SECRET, projectOf(url.hostname), verdict.cls);
     // Inline: no extra request (free-tier friendly, no render-blocking fetch) and nothing for ad-block lists to match.
     // Body now differs per response: drop the origin ETag so browsers don't revalidate into an expired token.
@@ -78,39 +91,57 @@ export async function observe(req: Request, env: AgentLensEnv, ctx: ExecutionCon
     const rw = new HTMLRewriter();
     // Edge tests: people take part in running tests; everyone, crawlers included, gets a promoted winner.
     let exposure = "", ask = "";
-    const host = projectOf(url.hostname);
-    const { tests, surveys, rec } = await configLoaded(env, host, ctx);
     let record = "";
     if (tests.length || surveys.length || (rec && env.RECORDINGS)) {
-      const person = verdict.cls === "human" || verdict.cls === "agentic_browser";
-      const visitor = person ? await visitorId(env.AL_SECRET, host, req.headers.get("cf-connecting-ip") ?? "", req.headers.get("user-agent") ?? "") : "";
+      const visitor = person ? await who() : "";
       // Surveys: only people are asked, and only the share the survey names.
       const survey = person ? pickSurvey(surveys, url.pathname, visitor) : null;
       if (survey) {
         ask = surveyTag(survey);
-        out.headers.set("cache-control", "private, no-store");
+        out.headers.set("cache-control", PRIVATE);
       }
       // Recordings: people only (never agents or bots), the sampled share, never excluded paths.
       if (rec && env.RECORDINGS && verdict.cls === "human" && recorded(rec, url.pathname, visitor)) {
         record = recorderTag(rec);
-        out.headers.set("cache-control", "private, no-store");
+        out.headers.set("cache-control", PRIVATE);
       }
-      const a = assign(tests, url.pathname, visitor, person);
+      const a = assign(tests, url.pathname, visitor, person, visitContext(url.searchParams));
       if (a) {
         applyVariant(rw, a.variant);
         if (a.exposed) {
           exposure = ` data-x="${a.test}:${a.variant.id}"`;
           // This copy is one visitor's: a shared cache must not hand it to the next.
-          out.headers.set("cache-control", "private, no-store");
+          out.headers.set("cache-control", PRIVATE);
         }
       }
     }
     const tag = `<script data-t="${token}"${releaseAttr(opts.release)}${exposure}>${BEACON_JS}</script>${ask}${record}`;
-    return rw.on("head", { element: (el) => { el.append(tag, { html: true }); } }).transform(out);
+    // A few bytes in <head> keep early errors; the beacon itself goes at the end of <body>, parsed after first paint.
+    let placed = false;
+    return rw
+      .on("head", { element: (el) => { el.append(`<script>${EARLY_JS}</script>`, { html: true }); } })
+      .on("body", { element: (el) => { placed = true; el.append(tag, { html: true }); } })
+      .onDocument({ end: (end) => { if (!placed) end.append(tag, { html: true }); } })
+      .transform(out);
   } catch (err) {
     console.error(JSON.stringify({ msg: "inject_failed", err: String(err) }));
     return res;
   }
+}
+
+/**
+ * Per-visitor pages must not reach a shared cache, but `no-store` would also keep them out of the browser's
+ * back/forward cache (an instant "back" for the visitor). `private, max-age=0` does the first without the second.
+ */
+export const PRIVATE = "private, max-age=0";
+
+/** Where a visitor falls in 0..1, from their daily id: the same answer on every page that day. */
+export const share = (visitor: string) => parseInt(visitor.slice(0, 8), 16) / 0x100000000;
+
+async function bypassed(key: string, cfg: SiteConfig): Promise<boolean> {
+  if (!cfg.bypass || !/^[A-Za-z0-9_-]{16,64}$/.test(key)) return false;
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("") === cfg.bypass;
 }
 
 /** ` data-r="<release>"` for the beacon tag: attribute-safe characters only. */
@@ -119,8 +150,10 @@ export function releaseAttr(release?: string): string {
   return r ? ` data-r="${r}"` : "";
 }
 
-function beaconScript(): Response {
-  return new Response(BEACON_JS, {
+const beaconScript = () => script(BEACON_JS);
+
+function script(js: string): Response {
+  return new Response(js, {
     headers: {
       "content-type": "text/javascript; charset=utf-8",
       "cache-control": "public, max-age=3600, stale-while-revalidate=86400",

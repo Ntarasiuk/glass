@@ -1,6 +1,6 @@
 /**
- * The survey card (~0.9 KB gzipped). Added after the beacon only on pages where this visitor is asked, so every
- * other page pays nothing. Built with DOM calls and textContent: the question and options are never parsed as HTML.
+ * The survey card (~0.9 KB gzipped). Only on pages where this visitor is asked, and even there the page carries just
+ * the config and a loader: the card's code comes from /_al/q.js after the page has loaded. Built with DOM calls and textContent: the question and options are never parsed as HTML.
  * Light or dark to match the page's own background, not the visitor's system setting.
  * No cookies, no storage: a reload can ask again; an answer or a dismissal ends it for that page view.
  *
@@ -27,7 +27,7 @@ var bs="border-radius:8px;border:1px solid "+(ac||bd)+";background:none;color:in
 if(c.x){var f=el("form","display:flex;gap:6px;margin:8px 0 0"),i=el("input","flex:1;min-width:0;border-radius:8px;border:1px solid "+bd+";background:none;color:inherit;font:inherit;padding:8px 10px");i.maxLength=140;i.placeholder=c.o&&c.o.length?"Something else":"Your answer";i.setAttribute("aria-label",c.q);
 var sb=el("button",bs+(ac?"background:"+ac+";color:"+((parseInt(ac.slice(1,3),16)*299+parseInt(ac.slice(3,5),16)*587+parseInt(ac.slice(5,7),16)*114)/1000>150?"#111":"#fff")+";":""),"Send");sb.type="submit";f.onsubmit=function(e){e.preventDefault();var v=i.value.trim();if(v)answer(v)};f.appendChild(i);f.appendChild(sb);box.appendChild(f)}
 d.body.appendChild(box);ev("$survey_shown")}
-setTimeout(show,(c.a||0)*1000)})();`;
+function go(){setTimeout(show,Math.max(3000,(c.a||0)*1000))}document.readyState==="complete"?go():addEventListener("load",go)})();`;
 
 const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -35,5 +35,12 @@ const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").rep
 export function surveyTag(s: Survey): string {
   const st = s.style ?? {};
   const cfg = JSON.stringify({ i: s.id, q: s.question, o: s.options, x: s.other ? 1 : 0, a: s.after, ...(st.accent ? { ac: st.accent } : {}), ...(st.position === "left" ? { l: 1 } : {}), ...(st.brand ? { b: st.brand } : {}) });
-  return `<script data-q="${attr(cfg)}">${SURVEY_JS}</script>`;
+  // Only the config and a loader ride in the page: the card's code is fetched after the page has loaded, when idle.
+  return `<script data-q="${attr(cfg)}">${SURVEY_LOADER}</script>`;
 }
+
+/** Where the card's code is served (first-party, cached like the beacon). */
+export const SURVEY_SCRIPT = "/_al/q.js";
+
+/** Waits for load, then idle, then adds the card script with the same config. */
+export const SURVEY_LOADER = `(function(){var q=document.currentScript.dataset.q;function go(){(window.requestIdleCallback||function(f){setTimeout(f,1)})(function(){var s=document.createElement("script");s.src="${SURVEY_SCRIPT}";s.async=true;s.dataset.q=q;document.head.appendChild(s)},{timeout:3000})}document.readyState==="complete"?go():addEventListener("load",go)})()`;

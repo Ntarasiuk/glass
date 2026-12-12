@@ -29,7 +29,13 @@ export function recorded(rec: RecordingSettings | null | undefined, path: string
 }
 
 /** The tag added after the beacon for a recorded visitor. */
-export const recorderTag = (rec: RecordingSettings) => `<script defer src="${REC_SCRIPT}"${rec.text === "visible" ? ' data-text="visible"' : ""}></script>`;
+/**
+ * A tiny loader, not the recorder: nothing is fetched or run until the visitor first interacts (pointer, key, scroll,
+ * touch), and then only when the browser is idle. A page load nobody touches (and every lab speed test) costs nothing
+ * beyond these few bytes, and the recorder's first snapshot never lands in the page's load.
+ */
+export const recorderTag = (rec: RecordingSettings) =>
+  `<script>(function(){var d=0,E=["pointerdown","keydown","scroll","touchstart","pointermove"];function go(){if(d)return;d=1;E.forEach(function(e){removeEventListener(e,go,true)});(window.requestIdleCallback||function(f){setTimeout(f,1)})(function(){var s=document.createElement("script");s.src="${REC_SCRIPT}";s.async=true;${rec.text === "visible" ? 's.dataset.text="visible";' : ""}document.head.appendChild(s)},{timeout:2000})}E.forEach(function(e){addEventListener(e,go,{capture:true,passive:true})})})()</script>`;
 
 /** The recorder, from the dashboard's build, cached at the edge for 10 minutes (a dashboard deploy reaches sites that fast). */
 export async function recorderScript(env: AgentLensEnv, ctx: ExecutionContext): Promise<Response> {
