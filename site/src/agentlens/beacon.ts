@@ -1,7 +1,9 @@
 /**
- * Client beacon (~4 KB gzipped; budget enforced in test/budget.test.ts). Inlined into each HTML page (no extra request, nothing for ad-block lists to match);
- * also served at /_al/s.js.
- * No cookies, no storage. Sends: pv on load/route change, engage on hide (time, interaction, scroll depth,
+ * Client beacon (~4 KB gzipped; budget enforced in test/budget.test.ts). Inlined at the end of each HTML page's <body> (no extra
+ * request, nothing for ad-block lists to match, parsed after first paint); also served at /_al/s.js. Errors thrown before it
+ * runs are kept by EARLY_JS (a few bytes in <head>) and sent once it starts.
+ * No cookies, no storage. Nothing is sent while the page is loading: rows wait for load + idle (or the page closing), so
+ * they never compete with the page's own requests. Sends: pv on load/route change, engage on hide (time, interaction, scroll depth,
  * Core Web Vitals), custom events, and automatic $error (name, message, source, top stack frames, release from data-r, the last 10
  * breadcrumbs — clicks by label, never input values; route changes; failed fetches; earlier errors — and the page's recording id), $rage_click, $outbound, $file_download and $clicks
  * (batched click positions for heatmaps, with dead clicks: no visible effect within 600 ms) events.
@@ -31,7 +33,9 @@ if(w.outerWidth===0&&w.outerHeight===0)G.push("zero_outer");
 if(n.languages&&n.languages.length===0)G.push("no_languages");
 var q=new URLSearchParams(location.search),utm=q.get("utm_source")||"",med=q.get("utm_medium")||"",cmp=q.get("utm_campaign")||"",ref=document.referrer,P=location.pathname;
 var W=0,B=[],TA=0;
-function post(o){o.t=t;var b=JSON.stringify(o);try{n.sendBeacon(E,b)||fetch(E,{method:"POST",body:b,keepalive:true})}catch(e){}}
+var LD=document.readyState==="complete",LQ=[];function rel(){LD=1;LQ.splice(0).forEach(post)}
+if(!LD){addEventListener("load",function(){w.requestIdleCallback?requestIdleCallback(rel,{timeout:2000}):setTimeout(rel,1)});addEventListener("pagehide",rel);document.addEventListener("visibilitychange",function(){document.visibilityState==="hidden"&&rel()})}
+function post(o){if(!LD){LQ.push(o);return}o.t=t;var b=JSON.stringify(o);try{n.sendBeacon(E,b)||fetch(E,{method:"POST",body:b,keepalive:true})}catch(e){}}
 function send(k,d){var o=Object.assign({k:k,p:P,r:ref,u:utm,m:med,c:cmp,w:w.innerWidth,tp:n.maxTouchPoints||0,s:G},d),now=Date.now();
 if(!W&&now/1000-parseInt(t,36)>43200&&now-TA>60000){W=1;TA=now;fetch("/_al/t",{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(x){if(/^\\w+\\.\\d+\\.[\\w-]+$/.test(x))t=x},function(){}).then(function(){W=0;B.splice(0).forEach(post)})}
 W?B.push(o):post(o)}
@@ -49,8 +53,9 @@ function stk(x){var st=x&&x.stack;return typeof st!=="string"?"":st.split("\\n")
 function rsn(r){if(r&&typeof r==="object"&&"message" in r)return{name:String(r.name||"Error"),message:String(r.message)};var m;try{m=r===undefined?"undefined":typeof r==="string"?r:JSON.stringify(r)}catch(x){m=Object.prototype.toString.call(r)}return{name:r===null?"null":typeof r,message:String(m)}}
 var BC=[];function crumb(k,x){BC.push([Math.round(performance.now()),k,String(x).replace(/\\s+/g," ").trim().slice(0,60)]);if(BC.length>10)BC.shift()}
 function err(p){p.release=RL;p.bc=BC.slice();p.rec=w.__alrecId||"";track("$error",p);crumb("error",p.message)}
-addEventListener("error",function(e){var er=e.error;if(EC++<5&&(e.message||er))err({name:String(er&&er.name||"Error"),message:String(e.message||er&&er.message).slice(0,240),source:((e.filename||"").split("/").pop()||"inline")+":"+(e.lineno||0)+":"+(e.colno||0),stack:stk(er)})});
-addEventListener("unhandledrejection",function(e){var r=e.reason,x=rsn(r);if(EC++<5)err({name:x.name,message:x.message.slice(0,240),source:"promise",stack:stk(r)})});
+function oe(e){var er=e.error;if(EC++<5&&(e.message||er))err({name:String(er&&er.name||"Error"),message:String(e.message||er&&er.message).slice(0,240),source:((e.filename||"").split("/").pop()||"inline")+":"+(e.lineno||0)+":"+(e.colno||0),stack:stk(er)})}
+function ou(e){var r=e.reason,x=rsn(r);if(EC++<5)err({name:x.name,message:x.message.slice(0,240),source:"promise",stack:stk(r)})}
+addEventListener("error",oe);addEventListener("unhandledrejection",ou);var AE=w.__ale;w.__ale=0;if(AE&&AE.forEach)AE.forEach(function(e){e.type==="unhandledrejection"?ou(e):oe(e)});
 try{var F=w.fetch;if(F)w.fetch=function(i){var u=String(i&&i.url||i).replace(/^https?:\\/\\/[^\\/]+/,"").split("?")[0];return F.apply(this,arguments).then(function(r){if(r.status>=400)crumb("fetch",r.status+" "+u);return r},function(x){crumb("fetch","failed "+u);throw x})}}catch(e){}
 function csel(el){var p=[];for(var i=0;el&&el.nodeType===1&&el!==document.body&&i<7;i++,el=el.parentElement){var x=el.tagName.toLowerCase();if(el.id&&/^[A-Za-z][\\w-]{0,40}$/.test(el.id)){p.unshift("#"+el.id);break}var pe=el.parentElement,k=0,j=0;if(pe)for(var c=pe.firstElementChild;c;c=c.nextElementSibling)if(c.tagName===el.tagName){k++;if(c===el)j=k}p.unshift(k>1?x+":nth-of-type("+j+")":x)}return p.join(">")}
 var CB=[],CN=0,MC=0;try{new MutationObserver(function(){MC++}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,characterData:true})}catch(e){}
@@ -86,3 +91,6 @@ var Q=w.agentlens_q||[];w.agentlens={track:track,experiment:experiment,identify:
 send("pv");(s.dataset.x||"").split(",").forEach(function(p){var a=p.split(":");if(a[1])experiment(a[0],a[1])});
 function ab(o){if(!o||typeof o!=="object")return;var e,p;if(o.length>1&&o[0]==="event"){e=o[1];p=o[2]||{}}else{e=o.event;p=o}if(e==="experience_impression"){var v=String(p.exp_variant_string||""),i=v.lastIndexOf("-");if(i>0)experiment(v.slice(0,i),v.slice(i+1))}else if(e==="experiment_viewed"||e==="experiment_impression")experiment(p.experiment_name||p.experiment_id,p.variation_name||p.variant_name||p.variation_id||p.variant)}
 try{var D=w.dataLayer=w.dataLayer||[],DP=D.push;D.forEach(ab);D.push=function(){for(var i=0;i<arguments.length;i++)ab(arguments[i]);return DP.apply(D,arguments)}}catch(er){}})();`;
+
+/** In <head>: keeps the first errors thrown before the beacon (at the end of <body>) runs; the beacon sends them and stops it. */
+export const EARLY_JS = `window.__ale=[];addEventListener("error",function(e){var a=window.__ale;a&&a.length<5&&e.message&&a.push(e)});addEventListener("unhandledrejection",function(e){var a=window.__ale;a&&a.length<5&&a.push(e)});`;

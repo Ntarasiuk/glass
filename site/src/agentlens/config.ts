@@ -47,6 +47,10 @@ export interface SiteSettings {
   recordings?: RecordingSettings;
   /** your own alerts: fewer than `below` of an event (or less revenue) in the last `hours` */
   alertRules?: AlertRule[];
+  /** share of visitors (0-1) whose pages get the beacon; unset = all, 0 = kill switch (pages go out untouched) */
+  inject?: number;
+  /** secret for `?al_off=<key>`: that one page view goes out untouched, for side-by-side speed checks */
+  bypassKey?: string;
 }
 
 export interface AlertRule {
@@ -159,7 +163,20 @@ export function cleanSettings(input: unknown): SiteSettings {
   if (rec) out.recordings = rec;
   const rules = cleanAlertRules(s.alertRules);
   if (rules.length) out.alertRules = rules;
+  const inject = cleanShare(s.inject);
+  if (inject !== undefined) out.inject = inject;
+  const key = text(s.bypassKey, 64);
+  if (/^[A-Za-z0-9_-]{16,64}$/.test(key)) out.bypassKey = key;
   return out;
+}
+
+/** A share in 0..1 (rounded to 0.1%); anything unusable is undefined, which means "everyone". */
+export function cleanShare(x: unknown): number | undefined {
+  if (x === undefined || x === null || x === "") return undefined;
+  const n = Number(x);
+  if (!Number.isFinite(n)) return undefined;
+  const v = Math.round(Math.min(1, Math.max(0, n)) * 1000) / 1000;
+  return v >= 1 ? undefined : v;
 }
 
 export function cleanRecordings(x: unknown): RecordingSettings | undefined {
