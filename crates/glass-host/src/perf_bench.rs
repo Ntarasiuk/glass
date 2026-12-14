@@ -384,3 +384,97 @@ mod timeline {
         }
     }
 }
+
+#[cfg(test)]
+mod sharp {
+    use super::*;
+    use crate::lossless::{RawFrame, dirty_rect, encode_png};
+
+    /// The screenshot as BGRA, tiled `n`×`n` (n 2 of a 2560×1440 one is a 5K Retina screen).
+    pub fn raw(base: &Frame, n: usize) -> RawFrame {
+        let (w, h) = (base.width * n, base.height * n);
+        let mut bgra = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let s = ((y % base.height) * base.width + x % base.width) * 4;
+                let d = (y * w + x) * 4;
+                bgra[d..d + 3].copy_from_slice(&base.data[s..s + 3]);
+                bgra[d + 3] = 255;
+            }
+        }
+        RawFrame { width: w, height: h, bgra, capture_us: 0 }
+    }
+
+    pub fn time<T>(runs: usize, mut f: impl FnMut() -> T) -> (f64, T) {
+        let mut best = f64::MAX;
+        let mut last = None;
+        for _ in 0..runs {
+            let t = Instant::now();
+            last = Some(std::hint::black_box(f()));
+            best = best.min(t.elapsed().as_secs_f64() * 1e3);
+        }
+        (best, last.unwrap())
+    }
+
+    #[test]
+    #[ignore]
+    fn sharp_bench() {
+        use crate::lossless::{dirty_rects, encode_pngs, strips};
+        let paths = std::env::var("GLASS_BENCH_PNG").unwrap();
+        for (path, n) in paths.split(',').flat_map(|p| [(p, 1), (p, 2)]) {
+            let base = load(path);
+            if n == 2 && base.width < 2560 {
+                continue;
+            }
+            let f = raw(&base, n);
+            let (w, h) = (f.width, f.height);
+            println!("== {w}x{h}");
+            let flip = |g: &mut RawFrame, x0: usize, y0: usize, cw: usize, ch: usize| {
+                for y in y0..(y0 + ch).min(h) {
+                    for x in x0..(x0 + cw).min(w) {
+                        g.bgra[(y * w + x) * 4] ^= 0x55;
+                    }
+                }
+            };
+            let s = |v: usize| v * w / 1920;
+            let scenarios: Vec<(&str, Box<dyn Fn(&mut RawFrame)>)> = vec![
+                ("caret + clock", Box::new(|g: &mut RawFrame| {
+                    flip(g, s(700), s(600), 2 * n, 17 * n);
+                    flip(g, w - s(80), 4, s(60), 14 * n);
+                })),
+                ("typed word + clock", Box::new(|g: &mut RawFrame| {
+                    flip(g, s(400), s(800), s(90), 19 * n);
+                    flip(g, w - s(80), 4, s(60), 14 * n);
+                })),
+                ("dialog + clock", Box::new(|g: &mut RawFrame| {
+                    flip(g, s(700), s(300), s(600), s(400));
+                    flip(g, w - s(80), 4, s(60), 14 * n);
+                })),
+                ("editor scrolled", Box::new(|g: &mut RawFrame| {
+                    flip(g, s(276), s(35), s(1124), s(1020));
+                })),
+                ("whole screen", Box::new(|g: &mut RawFrame| flip(g, 0, 0, w, h))),
+            ];
+            for (name, change) in &scenarios {
+                let mut g = RawFrame { width: w, height: h, bgra: f.bgra.clone(), capture_us: 0 };
+                change(&mut g);
+                let (t_old, png_old) = time(3, || {
+                    let r = dirty_rect(Some(&f), &g).unwrap();
+                    encode_png(&g, r).unwrap()
+                });
+                let (t_new, (nparts, bytes)) = time(3, || {
+                    let parts = strips(&dirty_rects(Some(&f), &g), (w, h));
+                    let pngs = encode_pngs(&g, &parts).unwrap();
+                    (parts.len(), pngs.iter().map(Vec::len).sum::<usize>())
+                });
+                println!(
+                    "{name:18} before {t_old:7.1} ms {:7} kB | after {t_new:7.1} ms {:7} kB in {nparts:2} parts | {:5.1}x faster, {:6.1}x fewer bytes",
+                    png_old.len() / 1024,
+                    bytes / 1024,
+                    t_old / t_new,
+                    png_old.len() as f64 / bytes as f64
+                );
+            }
+        }
+    }
+}

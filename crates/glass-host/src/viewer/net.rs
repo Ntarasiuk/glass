@@ -929,10 +929,20 @@ async fn accept_streams(conn: Conn, viewer: Arc<Viewer>) {
                             png: Arc::new(png),
                         };
                         let mut ll = viewer.lossless.lock().unwrap();
-                        // A whole picture replaces what was there; parts stack on top.
-                        if l.x == 0 && l.y == 0 && l.w == l.fw && l.h == l.fh {
-                            ll.retain(|o| o.stream != l.stream);
-                        }
+                        // Parts stack on top; one that covers an earlier part (a whole picture
+                        // covers them all) replaces it, so a refresh sent in strips doesn't
+                        // push out parts still showing.
+                        let whole = l.x == 0 && l.y == 0 && l.w == l.fw && l.h == l.fh;
+                        ll.retain(|o| {
+                            o.stream != l.stream
+                                || !(whole
+                                    || (o.fw == l.fw
+                                        && o.fh == l.fh
+                                        && o.x >= l.x
+                                        && o.y >= l.y
+                                        && o.x + o.w <= l.x + l.w
+                                        && o.y + o.h <= l.y + l.h))
+                        });
                         ll.push(l);
                         if ll.len() > 32 {
                             ll.remove(0);
