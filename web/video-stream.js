@@ -1,7 +1,7 @@
 // One display's video: fragment reassembly, loss detection, WebCodecs decode and drawing.
 // The worker owns one per streamed display.
 
-import { fletcher16, FLAG_HEVC, FLAG_KEYFRAME, FLAG_REFRESH, VIDEO_HEADER_LEN } from './proto.js';
+import { fletcher16, FLAG_HEVC, FLAG_KEYFRAME, FLAG_REFRESH, PARITY_HEADER_LEN, VIDEO_HEADER_LEN } from './proto.js';
 
 const KEYFRAME_RETRY_MS = 250;
 // Doubles until a keyframe arrives: each request adds another large frame to a full queue.
@@ -94,7 +94,7 @@ export class VideoStream {
     this.pending = new Map(); // frameId -> { parts, received, keyframe, captureUs, checksum }
     this.acks = new Map(); // capture time -> { frameId, when it went to the decoder }, for frames being decoded
     this.ready = new Map(); // frameId -> complete frames waiting for an earlier one (repair)
-    this.counts = { nacks: 0, asked: 0, keyRequests: 0 };
+    this.counts = { nacks: 0, asked: 0, keyRequests: 0, rebuilt: 0 };
     this.keyframeRetry = KEYFRAME_RETRY_MS;
     this.reset();
     this.decoder = undefined;
@@ -182,9 +182,35 @@ export class VideoStream {
 
   onFragment(h, bytes) {
     this.env.stats.bytes += bytes.byteLength;
-    const repairing = this.env.nackOn?.();
-    // A fragment sent again for a frame that got here in the end, or was given up on.
-    if (repairing && (this.ready.has(h.frameId) || h.frameId <= (this.floorId ?? -1) || h.frameId <= (this.lastDecodedId ?? -1))) return;
+    const frame = this.frameFor(h);
+    if (!frame) return;
+    frame.maxIdx = Math.max(frame.maxIdx, h.fragIdx);
+    // Copy, don't view: the browser may reuse the datagram's buffer for later datagrams.
+    if (this.store(h.frameId, frame, h.fragIdx, bytes.slice(VIDEO_HEADER_LEN))) return;
+    if (frame.parity) this.rebuild(h.frameId, frame, h.fragIdx % frame.groups);
+  }
+
+  /**
+   * Parity for one group of a frame's fragments (every `groups`-th, from `h.fragIdx`): with
+   * all but one of them here, the missing one is rebuilt now instead of asked for.
+   */
+  onParity(h, groups, lastLen, bytes) {
+    this.env.stats.bytes += bytes.byteLength;
+    if (!groups || h.fragIdx >= groups) return;
+    const frame = this.frameFor(h);
+    if (!frame) return;
+    // It follows the frame's fragments: any still missing didn't just fall behind.
+    frame.maxIdx = h.fragCount;
+    frame.groups = groups;
+    frame.lastLen = lastLen;
+    (frame.parity ??= new Map()).set(h.fragIdx, bytes.slice(PARITY_HEADER_LEN));
+    this.rebuild(h.frameId, frame, h.fragIdx);
+  }
+
+  /** The frame a datagram belongs to (made if it's the first of it); none if it's done with. */
+  frameFor(h) {
+    // Sent again, or parity, for a frame that got here in the end, or was given up on.
+    if (this.env.nackOn?.() && (this.ready.has(h.frameId) || h.frameId <= (this.floorId ?? -1) || h.frameId <= (this.lastDecodedId ?? -1))) return undefined;
     const now = performance.now();
     let frame = this.pending.get(h.frameId);
     if (!frame) {
@@ -205,25 +231,51 @@ export class VideoStream {
     }
     if (this.newestId === undefined || h.frameId > this.newestId) this.newestId = h.frameId;
     frame.lastAt = now;
-    frame.maxIdx = Math.max(frame.maxIdx, h.fragIdx);
-    if (frame.parts[h.fragIdx]) return;
-    // Copy, don't view: the browser may reuse the datagram's buffer for later datagrams.
-    frame.parts[h.fragIdx] = bytes.slice(VIDEO_HEADER_LEN);
-    if (++frame.received !== h.fragCount) return;
+    return frame;
+  }
+
+  /** Rebuilds the one fragment `group` lacks, if it lacks exactly one and has its parity. */
+  rebuild(id, frame, group) {
+    const parity = frame.parity.get(group);
+    if (!parity) return;
+    let missing = -1;
+    for (let i = group; i < frame.parts.length; i += frame.groups) {
+      if (frame.parts[i]) continue;
+      if (missing >= 0) return;
+      missing = i;
+    }
+    if (missing < 0) return;
+    const out = parity.slice();
+    for (let i = group; i < frame.parts.length; i += frame.groups) {
+      const part = frame.parts[i];
+      if (!part) continue;
+      const n = Math.min(part.length, out.length);
+      for (let k = 0; k < n; k++) out[k] ^= part[k];
+    }
+    this.counts.rebuilt++;
+    this.store(id, frame, missing, missing === frame.parts.length - 1 ? out.subarray(0, frame.lastLen) : out);
+  }
+
+  /** Keeps one fragment's payload. True if it was a duplicate. */
+  store(id, frame, idx, payload) {
+    if (idx >= frame.parts.length || frame.parts[idx]) return true;
+    frame.parts[idx] = payload;
+    if (++frame.received !== frame.parts.length) return false;
     // Paused (a hidden tab gave its decoder up): what was already on its way has arrived, and
     // that's all. A keyframe mustn't bring a decoder back.
     if (this.env.paused?.()) {
-      this.pending.delete(h.frameId);
-      this.env.ack?.(this.index, h.frameId);
-      return;
+      this.pending.delete(id);
+      this.env.ack?.(this.index, id);
+      return false;
     }
-    if (!repairing) {
-      this.onFrame(h.frameId, frame);
-      return;
+    if (!this.env.nackOn?.()) {
+      this.onFrame(id, frame);
+      return false;
     }
-    this.pending.delete(h.frameId);
-    this.ready.set(h.frameId, frame);
+    this.pending.delete(id);
+    this.ready.set(id, frame);
     this.advance();
+    return false;
   }
 
   /** Decodes what's complete, in order. A complete keyframe restarts the chain. */

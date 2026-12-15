@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
-use glass_proto::{CursorPos, InputEvent, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_CURSOR, KIND_KEYFRAME_REQUEST, KIND_NACK, KIND_PING, KIND_PONG, KIND_VIDEO, MAX_STREAMS, VideoHeader};
+use glass_proto::{CursorPos, InputEvent, KIND_PARITY, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_CURSOR, KIND_KEYFRAME_REQUEST, KIND_NACK, KIND_PING, KIND_PONG, KIND_VIDEO, MAX_STREAMS, VideoHeader};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use wtransport::tls::Sha256Digest;
@@ -443,7 +443,7 @@ impl Target {
 }
 
 pub fn codecs() -> Vec<&'static str> {
-    let mut codecs = vec!["h264", "opus"];
+    let mut codecs = vec!["h264", "opus", "fec"];
     #[cfg(target_os = "macos")]
     if super::decode::hevc_supported() {
         codecs.push("hevc");
@@ -709,6 +709,11 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         let Some(pipe) = pipes.get_mut(h.stream as usize) else { continue };
                         viewer.live.lock().unwrap().bytes += dgram.len() as u64;
                         pipe.asm.on_fragment(&h, &dgram, now);
+                    }
+                    Some(KIND_PARITY) => {
+                        let Some(pipe) = dgram.get(1).and_then(|b| pipes.get_mut((b >> 4) as usize)) else { continue };
+                        viewer.live.lock().unwrap().bytes += dgram.len() as u64;
+                        pipe.asm.on_parity(&dgram, now);
                     }
                     Some(KIND_PONG) if dgram.len() >= 24 => {
                         let sent = f64::from_le_bytes(dgram[8..16].try_into().unwrap());
