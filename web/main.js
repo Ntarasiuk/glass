@@ -251,7 +251,8 @@ async function refreshCertHash() {
     }
   } catch {}
 }
-const worker = new Worker('worker.js', { type: 'module' });
+// By this module's own address (versioned, so the browser keeps it), not the page's.
+const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
 worker.onerror = (e) => log('error', `worker: ${e.message}`, { src: `${e.filename}:${e.lineno}` });
 
 const control = (msg) => worker.postMessage({ type: 'control', msg });
@@ -996,6 +997,15 @@ worker.onmessage = ({ data }) => {
     case 'connected':
       reloadIfUpdated('reconnect');
       break;
+    case 'hello':
+      // Right behind hello, so the host has this screen's size as it welcomes this viewer
+      // and the first picture leaves with the welcome instead of a round trip after it.
+      // (The same size again after welcome changes nothing there.)
+      restoreResolution();
+      firstViewport = true;
+      lastViewport = '';
+      sendViewport();
+      break;
     case 'status':
       if (data.level === 'error' && /connection failed/.test(data.text)) refreshCertHash();
       if (data.level === 'error' && /connection failed/.test(data.text) && currentHost !== homeHost) {
@@ -1169,10 +1179,7 @@ function onControl(msg) {
       const view = memory.get(profileId());
       if (!appInfo) restoreDisplay(view.display, msg);
       if (typeof view.sharp === 'boolean') sharpWanted = view.sharp;
-      if ((view.resolution === 'auto' || view.resolution === 'native') && view.resolution !== resolutionMode && !resolutionMode.startsWith('fit:')) {
-        resolutionMode = view.resolution;
-        ui.setResolution(resolutionMode);
-      }
+      restoreResolution();
       ui.setAudioAvailable(msg.audio);
       input.setHostOs(msg.host_os ?? 'macos');
       input.setViewerTyping(msg.features?.viewer_typing_v1);
@@ -1638,6 +1645,14 @@ function queueViewport(force = false) {
   clearTimeout(viewportTimer);
   viewportTimer = setTimeout(sendViewport, 300);
 }
+/** The picture size this browser last chose for this machine ('auto' or 'native'). */
+function restoreResolution() {
+  const view = memory.get(profileId());
+  if ((view.resolution === 'auto' || view.resolution === 'native') && view.resolution !== resolutionMode && !resolutionMode.startsWith('fit:')) {
+    resolutionMode = view.resolution;
+    ui.setResolution(resolutionMode);
+  }
+}
 function sendViewport() {
   const elements = rtpVideo ? videos : canvases;
   const streams = [];
@@ -2024,7 +2039,7 @@ function toggleAudio() {
     audioContext.resume();
     audioLoading = true;
     audioContext.audioWorklet
-      .addModule('audio-worklet.js')
+      .addModule(new URL('audio-worklet.js', import.meta.url))
       .then(() => {
         const node = new AudioWorkletNode(audioContext, 'glass-audio', { outputChannelCount: [2] });
         node.connect(audioContext.destination);
@@ -2089,7 +2104,7 @@ async function startMic() {
     // play, the microphone with it. (Browsers without `sinkId` ignore this.)
     micContext ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive', sinkId: { type: 'none' } });
     await micContext.resume();
-    await micContext.audioWorklet.addModule('mic-worklet.js');
+    await micContext.audioWorklet.addModule(new URL('mic-worklet.js', import.meta.url));
     if (micStarting !== start) {
       stream.getTracks().forEach((t) => t.stop());
       return;
