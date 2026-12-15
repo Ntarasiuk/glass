@@ -14,6 +14,7 @@ use glass_proto::{
     INPUT_EVENT_LEN, InputEvent, KIND_KEYFRAME_REQUEST, KIND_MIC, KIND_NACK, KIND_PING, MAX_STREAMS,
 };
 use tokio::sync::{broadcast, mpsc};
+use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::{info, warn};
@@ -153,7 +154,7 @@ pub async fn run(
     let config_tls_name = nearby_tls_name.clone().flatten();
     let client_config = move || {
         let (wt_host, self_signed, tls_name) = (wt_host.clone(), self_signed.clone(), config_tls_name.clone());
-        let version = web_version(&version_dir);
+        let version = crate::web_assets::version(&version_dir);
         async move {
             // A host that slept past the renewal date replaces it before a viewer pins it.
             let cert_hash = match self_signed {
@@ -216,9 +217,12 @@ pub async fn run(
             "/log",
             post(move |body: String| append_client_log(client_log.clone(), body)),
         )
-        .fallback_service(ServeDir::new(web_dir))
-        // The client is tiny and changes often; never let a stale worker linger.
-        .layer(SetResponseHeaderLayer::overriding(
+        // The viewer's files, smaller on the way: they're most of what opening Glass sends.
+        .merge(crate::web_assets::routes(web_dir.clone()).layer(CompressionLayer::new()))
+        .fallback_service(tower::ServiceBuilder::new().layer(CompressionLayer::new()).service(ServeDir::new(web_dir)))
+        // Nothing is kept by a browser but the viewer's files by their versioned addresses
+        // (web_assets): a file that changes has a new one, so no stale worker lingers.
+        .layer(SetResponseHeaderLayer::if_not_present(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         ))
@@ -3709,18 +3713,6 @@ fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Changes whenever a web client file changes, so open tabs know to reload.
-fn web_version(dir: &std::path::Path) -> String {
-    let newest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
-        .max()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    format!("{}", newest.as_millis())
-}
-
 /// Client log batches arrive as JSON lines; appended verbatim with a receive timestamp.
 /// Feeds one congestion report (from a client, or the WebRTC bridge) to the adaptive bitrate.
 fn apply_rate_report(shared: &Shared, report: crate::rate::Report) {

@@ -338,6 +338,8 @@ async function connect() {
   stillWanted();
   controlWriter = control.writable.getWriter();
   sendControl({ t: 'hello', token, link, pass, grant, device, codecs, ua: navigator.userAgent, cursor: localCursor, acks: true });
+  // main.js says how big the picture should be right behind it, not a round trip later.
+  self.postMessage({ type: 'hello' });
   soundWaiting = audioOn || micOn;
   connectedAt = performance.now();
   if (!visible) sendControl({ t: 'video', on: false });
