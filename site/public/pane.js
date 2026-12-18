@@ -1,5 +1,5 @@
 // The site's glass. A desktop (hills, a low sun, two windows) is painted once, then a shader looks at it
-// through ribbed glass: each rib is a small lens that slices and flips what is behind it. On the home page the
+// through ribbed glass: each rib is a soft lens that bends and frosts what is behind it. On the home page the
 // browser window is the one clear pane, so the computer is only in focus inside it. Other pages get a strip of
 // the same glass behind the header. Everything is drawn once and again only when the size or the theme changes.
 // Without WebGL2 the gradients in style.css stay.
@@ -24,24 +24,23 @@ precision highp float;
 uniform sampler2D scene; uniform vec2 res; uniform float rib, ratio, radius, night; uniform vec4 pane;
 out vec4 o;
 
-vec3 look(vec2 px) { return texture(scene, clamp(px / res, .001, .999)).rgb; }
+vec3 look(vec2 px, float soft) { return textureLod(scene, clamp(px / res, .001, .999), soft).rgb; }
 
 float box(vec2 p, vec2 half_, float r) { vec2 q = abs(p) - half_ + r; return length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r; }
 
 vec3 ribbed(vec2 px) {
-  float f = fract(px.x / rib) * 2. - 1.;              // -1..1 across one rib
-  float bend = f * abs(f) * .55 + f * .45;
-  vec2 at = vec2(px.x - bend * rib * 2.1, px.y);      // a cylinder lens: the view flips inside each rib
+  float wave = px.x / rib * 6.28318;                  // soft, rounded ribs: gentle enough that nothing repeats
+  vec2 at = vec2(px.x - sin(wave) * rib * .14, px.y);
   vec3 c = vec3(0.);
-  for (int i = -3; i <= 3; i++) {                      // a little frost
-    float k = float(i);
-    c += look(at + vec2(k * 2.2, k * k * sign(k) * 1.6) * ratio);
+  float sum = 0.;
+  for (int i = -4; i <= 4; i++) for (int j = -4; j <= 4; j++) {   // frost
+    vec2 k = vec2(float(i), float(j));
+    float w = exp(-dot(k, k) / 9.);
+    c += look(at + k * 6. * ratio, 2.6 + log2(ratio)) * w;
+    sum += w;
   }
-  c /= 7.;
-  float lit = smoothstep(.45, .98, -f), shade = smoothstep(.35, 1., f);
-  c += lit * mix(.10, .075, night);
-  c *= 1. - shade * mix(.12, .34, night);
-  return c;
+  c /= sum;
+  return c * (1. + cos(wave + .9) * mix(.005, .022, night));  // light barely catching each rib
 }
 
 void main() {
@@ -56,7 +55,7 @@ void main() {
       vec2 out_ = normalize(px - mid + .001);
       float b = pow(1. - t, 3.);
       vec2 by = -out_ * b * 34. * ratio;                 // the bevel pulls the view inward
-      vec3 clear = vec3(look(px + by * 1.12).r, look(px + by).g, look(px + by * .9).b);
+      vec3 clear = vec3(look(px + by * 1.12, 0.).r, look(px + by, 0.).g, look(px + by * .9, 0.).b);
       clear = mix(clear, vec3(.36, .74, .64), b * .42);  // float glass is green at its edge
       clear += smoothstep(2.2 * ratio, 0., -d) * .34;
       c = mix(c, clear, smoothstep(1., -1., d));
@@ -86,7 +85,7 @@ function setup() {
   gl.enableVertexAttribArray(at);
   gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const u = Object.fromEntries(['res', 'rib', 'ratio', 'radius', 'night', 'pane'].map((n) => [n, gl.getUniformLocation(program, n)]));
   return { canvas, gl, u };
 }
@@ -203,9 +202,10 @@ function draw(host, open = 1) {
   }
   gl.viewport(0, 0, W, H);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, host.behind);
+  gl.generateMipmap(gl.TEXTURE_2D);                    // the frost reads the smaller copies, so it is smooth
   gl.uniform2f(u.res, W, H);
   gl.uniform1f(u.ratio, ratio);
-  gl.uniform1f(u.rib, Math.round((w < 700 ? 22 : 34) * ratio));
+  gl.uniform1f(u.rib, Math.round((w < 700 ? 40 : 64) * ratio));
   gl.uniform1f(u.radius, 12 * ratio);
   gl.uniform1f(u.night, dark.matches ? 1 : 0);
   const pw = p ? p.w * open : 0;

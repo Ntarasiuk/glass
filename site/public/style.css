@@ -32,7 +32,7 @@
   --max: 1200px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --head: 84px;
-  --ribs: linear-gradient(90deg, rgb(255 255 255 / 0.28), transparent 40%, rgb(10 60 50 / 0.12)) 0 0 / 34px 100%, linear-gradient(#b9d8dc, #e9efe5 55%, #6fae9f 78%, #155448);
+  --ribs: linear-gradient(#b9d8dc, #e9efe5 55%, #6fae9f 78%, #155448);
   /* The glass surfaces (glassy.css is written for the dark). */
   --lg-foreground: var(--text);
   --lg-header-tint: rgb(246 251 249 / 0.5);
@@ -65,7 +65,7 @@
     --good: #74dc9f;
     --warn: #f0b866;
     --bad: #ff8d82;
-    --ribs: linear-gradient(90deg, rgb(255 255 255 / 0.07), transparent 40%, rgb(0 0 0 / 0.3)) 0 0 / 34px 100%, linear-gradient(#04100f, #17504b 60%, #0c2e2a 80%, #051715);
+    --ribs: linear-gradient(#04100f, #17504b 60%, #0c2e2a 80%, #051715);
     --lg-header-tint: rgb(7 24 21 / 0.45);
     --lg-header-brightness: 0.7;
     --lg-glass-alpha: 0.04;
