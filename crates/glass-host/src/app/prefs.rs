@@ -500,7 +500,7 @@ fn text_sizes(cx: &App) -> impl IntoElement {
 
 /// The viewer's highlight: a few colours to pick from (the first is Glass's own).
 fn swatches(accent: Option<&str>, locked: bool, cx: &App) -> impl IntoElement {
-    const COLOURS: [(u32, &str); 6] = [(0x5cb2ff, "Blue"), (0xa78bfa, "Purple"), (0xf472b6, "Pink"), (0xfb923c, "Orange"), (0xfacc15, "Yellow"), (0x4ade80, "Green")];
+    const COLOURS: [(u32, &str); 7] = [(0x7fe0c0, "Glass green"), (0x5cb2ff, "Blue"), (0xa78bfa, "Purple"), (0xf472b6, "Pink"), (0xfb923c, "Orange"), (0xfacc15, "Yellow"), (0x4ade80, "Green")];
     let theme = cx.theme();
     let current = accent.map(|a| a.trim_start_matches('#').to_lowercase());
     h_flex().gap_1().children(COLOURS.iter().enumerate().map(|(i, &(hex, name))| {
@@ -528,7 +528,7 @@ fn swatches(accent: Option<&str>, locked: bool, cx: &App) -> impl IntoElement {
                     .border_color(if on { theme.foreground } else { gpui_kit::transparent_black() }),
             )
             .on_click(move |_, window, cx| {
-                // Glass's own blue is no setting at all.
+                // Glass's own green is no setting at all.
                 let value = if i == 0 { String::new() } else { format!("#{code}") };
                 act(window, cx, move || actions::set_setting("accent", &value))
             })
@@ -579,7 +579,7 @@ fn example(key: &str) -> String {
         "forward-ports" => "3000, 8888".into(),
         "bind" => "tailscale, 127.0.0.1".into(),
         "name" => "Studio Mac".into(),
-        "accent" => "#5cb2ff".into(),
+        "accent" => "#7fe0c0".into(),
         "recordings-dir" => "~/Movies/Glass".into(),
         "oidc-issuer" => "https://accounts.google.com".into(),
         "oidc-client-id" => "1234-abc.apps.googleusercontent.com".into(),

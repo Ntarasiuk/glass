@@ -16,7 +16,7 @@ order: 4
 |---|---|---|---|---|
 | Price | Free, built in | $89.99, one-time (a USB-C dongle) | Free app; $3.99–$79.99 subscriptions | Free, open source |
 | Connection | Wireless within 10 m, or USB | Wi-Fi or wired | Software only | Wi-Fi, Tailscale or a one-time link |
-| Computers | Mac | Mac or Windows | Mac or Windows | Mac (second display); Mac and Linux for remote control |
+| Computers | Mac | Mac or Windows | Mac or Windows | Mac (second display); Mac, Windows and Linux for remote control |
 | Displays | iPad | iPad or Mac | iPad, iPhone, Android | Any browser: iPad, laptop, phone |
 | Pencil | Yes | Yes | Varies by plan | Yes, with pressure and tilt |
 

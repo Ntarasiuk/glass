@@ -1,7 +1,7 @@
 // Shared by the site's pages: copy buttons, the feedback form and the glass.
 
 import { lens } from '/glassy/lens.js';
-import '/dither.js';
+import '/pane.js';
 import '/app/vendor/ui-sdk/web.js';
 
 for (const block of document.querySelectorAll('.command')) {
@@ -51,13 +51,6 @@ if (form) {
       status.textContent = err.message;
     }
   });
-}
-
-// The hero logo turns into the wordmark once. With reduced motion it shows only the end: the wordmark.
-const mark = document.querySelector('video.mark');
-if (mark) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) mark.poster = '/mark.webp';
-  else mark.play().catch(() => { mark.poster = '/mark.webp'; });
 }
 
 // Glass surfaces: Glassy UI's grain, and its edge lens where the browser can run it.

@@ -16,7 +16,7 @@ I make Glass, so weigh that. This list says where each of the others is the bett
 
 | | Free for | Open source | Mac host | Windows host | Linux host | iPad | Browser client | Account |
 |---|---|---|---|---|---|---|---|---|
-| **Glass** | Everyone | Yes (MIT) | macOS 13+ | No | Wayland (beta) | Safari | Yes | None |
+| **Glass** | Everyone | Yes (MIT) | macOS 13+ | Windows 10 and 11 (beta) | Wayland or X11 (beta) | Safari | Yes | None |
 | **RustDesk** | Everyone (paid plans for self-hosted teams) | Yes (AGPL-3.0) | Yes | Yes | Yes; Wayland experimental | App | Limited | Public server: sign-in on the controlling side |
 | **Chrome Remote Desktop** | Everyone | No | Yes | Yes | Yes (X11) | App | Chrome | Google account |
 | **Moonlight + Sunshine** | Everyone | Yes (GPL-3.0) | macOS 14.2+ | Yes | Yes | App | No | None |
@@ -39,7 +39,7 @@ Free, MIT licensed, no account. Install on the Mac with one line (`curl -fsSL gl
 - one-line quick support that leaves nothing installed
 - AI agents that work while you watch
 
-**Not for:** Windows computers. It reaches a Mac over your [Tailscale](https://tailscale.com) network or one-time links, and setup takes a few minutes. [Features](/features) · [Docs](/docs)
+**Worth knowing:** Windows and Linux hosts are in beta. It reaches a Mac over your [Tailscale](https://tailscale.com) network or one-time links, and setup takes a few minutes. [Features](/features) · [Docs](/docs)
 
 ## RustDesk: best open-source option for Windows too
 

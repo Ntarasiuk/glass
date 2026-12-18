@@ -134,7 +134,7 @@ const ADVANCED = {
   'allowed-origins': ['Other sites that may embed it', ''],
   bind: ['Listen on', '0.0.0.0: everywhere. tailscale: only your Tailscale network. Applies on restart.'],
 };
-const ACCENTS = [['', 'Blue'], ['#a78bfa', 'Purple'], ['#f472b6', 'Pink'], ['#fb923c', 'Orange'], ['#facc15', 'Yellow'], ['#4ade80', 'Green']];
+const ACCENTS = [['', 'Glass green'], ['#5cb2ff', 'Blue'], ['#a78bfa', 'Purple'], ['#f472b6', 'Pink'], ['#fb923c', 'Orange'], ['#facc15', 'Yellow'], ['#4ade80', 'Green']];
 
 const fromHelp = (help, key) => {
   const t = (help || key).replace(/^on\/off:\s*/, '');

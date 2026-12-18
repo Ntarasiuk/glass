@@ -9,30 +9,31 @@
   <script type="module" src="../vendor/ui-sdk/web.js"></script>
   <style>
     @layer ui-sdk;
+    @font-face { font-family: "Mona Sans"; font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; src: url("../fonts/mona-sans-latin.woff2") format("woff2"); }
     :root {
       color-scheme: light dark;
-      --bg: light-dark(#f4f5f7, #0b0c0e);
-      --glow: light-dark(rgb(10 111 209 / 0.08), rgb(92 178 255 / 0.12));
-      --surface: light-dark(rgb(255 255 255 / 0.8), rgb(22 23 26 / 0.78));
-      --surface-hover: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.08));
-      --border: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.09));
-      --text: light-dark(#16181c, #f2f3f5);
-      --text-dim: light-dark(#5b606a, #a8acb5);
-      --accent: light-dark(#0a6fd1, #5cb2ff);
-      --accent-ink: light-dark(#ffffff, #04121f);
+      --bg: light-dark(#eef3f1, #071412);
+      --glow: light-dark(rgb(255 158 108 / 0.22), rgb(255 150 92 / 0.12));
+      --surface: light-dark(rgb(249 251 250 / 0.86), rgb(13 31 28 / 0.82));
+      --surface-hover: light-dark(rgb(10 44 38 / 0.06), rgb(220 244 237 / 0.08));
+      --border: light-dark(rgb(10 44 38 / 0.14), rgb(220 244 237 / 0.13));
+      --text: light-dark(#0a211d, #ebf5f1);
+      --text-dim: light-dark(#3f5b55, #a5bbb4);
+      --accent: light-dark(#0b6b57, #7fe0c0);
+      --accent-ink: light-dark(#ffffff, #04140f);
       --bad: light-dark(#c62828, #ff7a7a);
       --radius: 14px;
       --radius-sm: 9px;
       --shadow: light-dark(0 10px 30px rgb(0 0 0 / 0.08), 0 10px 30px rgb(0 0 0 / 0.45)), light-dark(0 2px 6px rgb(0 0 0 / 0.06), 0 2px 6px rgb(0 0 0 / 0.35));
-      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      --font: "Mona Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
       --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-      --ui-background: light-dark(#ffffff, #16171a);
+      --ui-background: light-dark(#f9fbfa, #0d1f1c);
       --ui-foreground: var(--text);
-      --ui-muted: light-dark(#eceef1, #26282d);
+      --ui-muted: light-dark(#e2eae7, #1a322d);
       --ui-muted-foreground: var(--text-dim);
-      --ui-border: light-dark(#e2e4e8, #2c2e33);
-      --ui-input: light-dark(#8a8f98, #6b7079);
+      --ui-border: light-dark(#d3ded9, #213a35);
+      --ui-input: light-dark(#6f8781, #66807a);
       --ui-primary: var(--accent);
       --ui-primary-foreground: var(--accent-ink);
       --ui-destructive: var(--bad);

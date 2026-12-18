@@ -66,7 +66,7 @@ You can also reach the Mac without Tailscale with a one-time link (`glass link`)
 **Glass's limits:**
 - The Mac needs macOS 13 or later.
 - The iPad needs Safari 26.4 or later (iPadOS 26.4).
-- Glass reaches Macs and Linux computers only; it can't host Windows.
+- Windows and Linux computers work too, in beta.
 - After the Mac restarts with FileVault, someone has to log in at the Mac once.
 
 ## Questions

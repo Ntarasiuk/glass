@@ -55,7 +55,7 @@ export function createTerminal({ control, log = () => {}, toast = () => {} }) {
         cursorBlink: true,
         fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
         fontSize: 13,
-        theme: { background: '#0b0c0e', foreground: '#f2f3f5', cursor: '#5cb2ff', selectionBackground: 'rgb(92 178 255 / 0.35)' },
+        theme: { background: '#071412', foreground: '#ebf5f1', cursor: '#7fe0c0', selectionBackground: 'rgb(127 224 192 / 0.3)' },
       });
       fit = new FitAddon();
       term.loadAddon(fit);

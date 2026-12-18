@@ -8,14 +8,14 @@ order: 10
 
 # Glass vs Jump Desktop
 
-**Short answer:** **Jump Desktop** is the long-standing, polished remote desktop app for iPad and Mac. It reaches Mac and Windows computers (Linux in alpha) and speaks its own Fluid protocol as well as RDP and VNC. The Mac and iPad apps are one-time purchases. **Glass** is free and open source and needs no app: you open your Mac or Linux computer in Safari or any browser. It adds Apple Pencil pressure and the iPad as a second display for the Mac. Choose Jump Desktop if you need Windows or RDP; choose Glass for a free, browser-only way to your own Mac or Linux machine.
+**Short answer:** **Jump Desktop** is the long-standing, polished remote desktop app for iPad and Mac. It reaches Mac and Windows computers (Linux in alpha) and speaks its own Fluid protocol as well as RDP and VNC. The Mac and iPad apps are one-time purchases. **Glass** is free and open source and needs no app: you open your Mac, Windows or Linux computer in Safari or any browser. It adds Apple Pencil pressure and the iPad as a second display for the Mac. Choose Jump Desktop for RDP, VNC or a long-established Windows host; choose Glass for a free, browser-only way to your own computer.
 
 ## Compared
 
 | | Glass | Jump Desktop |
 |---|---|---|
 | Price | Free, open source (MIT) | Mac app $34.99 and iPad/iPhone app $14.99, one-time; free on Windows, Android and the web |
-| Computers you control | macOS 13+, Linux on Wayland (beta) | macOS 10.15+, Windows; Linux in alpha (Wayland or X11) |
+| Computers you control | macOS 13+, Windows 10 and 11 (beta), Linux on Wayland or X11 (beta) | macOS 10.15+, Windows; Linux in alpha (Wayland or X11) |
 | What you control it from | Any modern browser | Apps for Mac, Windows, iPad/iPhone, Android (beta), and a web client |
 | Protocols | Its own: hardware H.264/HEVC over WebTransport or WebRTC | Fluid (its own), RDP, VNC |
 | Speed | About 15–30 ms measured in-app; up to 120 fps | Up to 480 fps claimed, 120 fps on ProMotion iPads; no latency figure published |
@@ -29,7 +29,7 @@ Sources: [Jump Desktop](https://jumpdesktop.com/), [pricing](https://jumpdesktop
 
 ## Where Jump Desktop is the better choice
 
-- **Windows computers**, and RDP or VNC servers you already run.
+- **Established Windows support** (Glass's is in beta), and RDP or VNC servers you already run.
 - **Very high refresh rates**, with virtual displays at 120, 144 or 240 Hz for the remote session.
 - **A native app on every device**, with a decade of polish on iPad keyboard and mouse handling.
 - **Teams**, with Jump Desktop's managed plans for IT.
@@ -48,7 +48,7 @@ Sources: [Jump Desktop](https://jumpdesktop.com/), [pricing](https://jumpdesktop
 
 ### Is there a free alternative to Jump Desktop for iPad?
 
-Yes. Glass is free and open source, and runs in Safari on the iPad, so there's no app to buy. It reaches Mac and Linux computers; for Windows, consider RustDesk or Chrome Remote Desktop.
+Yes. Glass is free and open source, and runs in Safari on the iPad, so there's no app to buy. It reaches Macs, and Windows and Linux computers in beta.
 
 ### Which has less latency?
 
