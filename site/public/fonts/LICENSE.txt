@@ -1,2 +1,3 @@
-Bricolage Grotesque, Hanken Grotesk and JetBrains Mono are licensed under the SIL Open Font License 1.1
-(https://openfontlicense.org). Files from Google Fonts, Latin and Latin Extended subsets.
+Mona Sans (Copyright 2022 The Mona Sans Project Authors, https://github.com/github/mona-sans, with Reserved Font
+Name "Mona") and JetBrains Mono are licensed under the SIL Open Font License 1.1 (https://openfontlicense.org).
+Mona Sans: unmodified Latin and Latin Extended files from Fontsource. JetBrains Mono: from Google Fonts.

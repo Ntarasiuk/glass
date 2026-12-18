@@ -8,9 +8,9 @@
   <link rel="canonical" href="https://glassdesk.dev/{{os_slug}}">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-512.png">
-  <meta name="theme-color" content="#07080a">
-  <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <meta name="theme-color" content="#eef3f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#071412" media="(prefers-color-scheme: dark)">
+  <link rel="preload" href="/fonts/mona-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/glassy/glassy.css">
   <link rel="stylesheet" href="/style.css">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
@@ -46,40 +46,40 @@
 }
   </script>
   <style>
-    .os-page { display: grid; gap: clamp(36px, 5vw, 56px); padding: clamp(40px, 7vw, 88px) 0 clamp(16px, 3vw, 32px); }
+    .os-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: clamp(36px, 5vw, 56px); padding: clamp(40px, 7vw, 88px) 0 clamp(16px, 3vw, 32px); }
     .os-page > section { max-width: 760px; padding-top: 0; }
     .os-page .crumbs { color: var(--text-faint); font-size: 14px; margin-bottom: 14px; }
     .os-page .crumbs a { color: inherit; }
     .os-page h1 { margin: 0; font-size: clamp(36px, 5.2vw, 60px); line-height: 1.02; }
-    .os-page .beta { display: inline-block; vertical-align: middle; margin-left: 10px; padding: 3px 10px; border-radius: 999px; font: 600 13px var(--body, inherit); letter-spacing: 0; background: rgb(255 255 255 / 0.08); color: var(--text-dim); }
+    .os-page .beta { display: inline-block; vertical-align: middle; margin-left: 10px; padding: 3px 10px; border-radius: 999px; font: 600 13px var(--body, inherit); letter-spacing: 0; background: rgb(var(--ink) / 0.08); color: var(--text-dim); }
     .os-page .lead { margin: 18px 0 0; color: var(--text-dim); font-size: clamp(17px, 1.5vw, 19px); max-width: 56ch; }
     .os-page .command { margin-top: 22px; max-width: 520px; }
     .os-page .hint { margin: 10px 0 0; color: var(--text-faint); font-size: 14px; }
     .os-page .others { margin: 18px 0 0; color: var(--text-faint); font-size: 14px; }
     .os-page .others a { color: var(--text-dim); }
     .os-page figure { margin: 0; max-width: 1100px; }
-    .os-page figure img { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--line); }
+    .os-page figure img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
     .os-page figcaption { margin-top: 10px; color: var(--text-faint); font-size: 14px; }
     .os-page h2 { margin: 0 0 16px; font-size: clamp(24px, 2.6vw, 30px); }
     .os-page ol.setup-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 20px; counter-reset: step; }
-    .os-page ol.setup-steps li { display: grid; grid-template-columns: 34px 1fr; gap: 14px; align-items: start; counter-increment: step; }
-    .os-page ol.setup-steps li::before { content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgb(255 255 255 / 0.07); font-weight: 650; }
+    .os-page ol.setup-steps li { display: grid; grid-template-columns: 34px minmax(0, 1fr); gap: 14px; align-items: start; counter-increment: step; }
+    .os-page ol.setup-steps li::before { content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgb(var(--ink) / 0.07); font-weight: 650; }
     .os-page ol.setup-steps strong { display: block; font-size: 18px; margin-bottom: 4px; }
     .os-page ol.setup-steps span, .os-page .notes li, .os-page .faq p { color: var(--text-dim); }
     .os-page .highlights { max-width: 1100px; }
     .os-page .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
-    .os-page .grid li { padding: 20px 22px; border-radius: 18px; border: 1px solid var(--line); background: rgb(255 255 255 / 0.03); }
-    .os-page .grid strong { display: block; font: 650 17px var(--display); margin-bottom: 6px; }
+    .os-page .grid li { padding: 20px 22px; border-radius: 8px; border: 1px solid var(--line); background: rgb(var(--ink) / 0.03); }
+    .os-page .grid strong { display: block; font: 600 17px var(--display); margin-bottom: 6px; }
     .os-page .grid span { color: var(--text-dim); font-size: 15px; }
     .os-page .notes ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
-    .os-page .faq h3 { margin: 22px 0 6px; font: 650 18px var(--display); }
+    .os-page .faq h3 { margin: 22px 0 6px; font: 600 18px var(--display); }
     .os-page .faq p { margin: 0; }
     .os-page code { overflow-wrap: anywhere; }
     .os-page .downloads { max-width: 1100px; }
     .os-page .downloads ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-    .os-page .download { display: grid; gap: 4px; height: 100%; box-sizing: border-box; padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line); background: rgb(255 255 255 / 0.04); color: inherit; text-decoration: none; transition: border-color 0.15s ease, background 0.15s ease; }
-    .os-page .download:hover, .os-page .download:focus-visible { border-color: var(--accent); background: rgb(92 178 255 / 0.08); }
-    .os-page .download strong { font: 650 16px var(--display); }
+    .os-page .download { display: grid; gap: 4px; height: 100%; box-sizing: border-box; padding: 16px 18px; border-radius: 8px; border: 1px solid var(--line); background: rgb(var(--ink) / 0.04); color: inherit; text-decoration: none; transition: border-color 0.15s ease, background 0.15s ease; }
+    .os-page .download:hover, .os-page .download:focus-visible { border-color: var(--accent); background: rgb(var(--tint) / 0.08); }
+    .os-page .download strong { font: 600 16px var(--display); }
     .os-page .download strong::before { content: "↓ "; color: var(--accent); }
     .os-page .download span { color: var(--text-dim); font-size: 14px; }
     .os-page .downloads .hint a { color: var(--text-dim); }

@@ -225,8 +225,7 @@ writeFileSync(
   <script type="application/ld+json">${JSON.stringify(docsLd).replace(/</g, '\\u003c')}</script>
   <link rel="alternate" type="text/markdown" href="/docs.md">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/mona-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/glassy/glassy.css">
   <link rel="stylesheet" href="/style.css">
   <script type="speculationrules">{"prefetch":[{"where":{"href_matches":["/","/features","/docs"]},"eagerness":"moderate"}]}</script>
@@ -235,7 +234,7 @@ writeFileSync(
   <div class="wrap">
     <header class="site lg-glass-surface" data-lg-preset="header">
       <a class="brand" href="/"><img src="/icon.svg" alt="Glass logo" width="26" height="26">Glass</a>
-      <nav class="site" aria-label="Main"><a href="/">Home</a><a href="/features">Features</a><a href="/guides">Guides</a><a href="/docs.md">Markdown</a></nav>
+      <nav class="site" aria-label="Main"><a href="/">Home</a><a href="/features">Features</a><a href="/guides">Guides</a><a href="/docs.md" class="wide">Markdown</a></nav>
     </header>
     <main class="doc">
 <p class="updated">Updated <time datetime="${docsModified}">${human(docsModified)}</time></p>
@@ -399,8 +398,7 @@ function writePage(path, { title, description, modified, type, graph, body: cont
   <meta name="twitter:image" content="${SITE}/og.png">
   ${ld(graph)}
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="preload" href="/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/mona-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/glassy/glassy.css">
   <link rel="stylesheet" href="/style.css">
 </head>
