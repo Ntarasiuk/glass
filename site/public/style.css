@@ -263,6 +263,7 @@ a.chip { color: var(--accent); }
 .jump a:hover { background: rgb(var(--ink) / 0.06); border-color: rgb(var(--ink) / 0.24); }
 .tag { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; background: rgb(var(--tint) / 0.14); color: var(--accent); font: 600 11px/1.6 var(--body); letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 3px; }
 .platforms { margin-top: 22px; overflow-x: auto; }
+.platforms table { min-width: 620px; }
 .platforms table { border-collapse: collapse; width: 100%; font-size: 16px; }
 .platforms th, .platforms td { text-align: left; padding: 12px 14px 12px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .platforms th { font: 600 15px var(--display); color: var(--text); }
@@ -465,9 +466,9 @@ footer.site nav { display: flex; flex-wrap: wrap; gap: 20px; }
 .toc span { margin-right: 6px; font: 600 12px var(--display); color: var(--text-faint); }
 .toc a { padding: 5px 13px; border-radius: 99px; font-size: 14px; color: var(--text-dim); text-decoration: none; background: rgb(var(--ink) / 0.05); box-shadow: inset 0 0 0 1px var(--line); transition: background-color 140ms ease, color 140ms ease; }
 .toc a:hover { color: var(--text); background: rgb(var(--tint) / 0.16); }
-.g-body { max-width: 800px; margin: 8px auto 0; font-size: 17.5px; }
+.g-body { max-width: 800px; margin: 44px auto 0; font-size: 17.5px; }
 .g-body > :first-child { margin-top: 0; }
-.g-body > h2:first-child { margin-top: 32px; border-top: 0; padding-top: 0; }
+.g-body > h2:first-child { margin-top: 0; border-top: 0; padding-top: 0; }
 .g-body h2 { margin-top: 64px; font-size: clamp(28px, 3.2vw, 36px); scroll-margin-top: 28px; }
 .g-body h3 { scroll-margin-top: 28px; }
 .g-body p, .g-body li { line-height: 1.7; }

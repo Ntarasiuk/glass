@@ -336,8 +336,9 @@ async fn finish(cfg: &Config, headers: &HeaderMap, q: CallbackQuery) -> std::res
 fn page(status: StatusCode, msg: &str) -> Response {
     let html = format!(
         "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Glass</title>\
-         <body style='font:16px system-ui;background:#000;color:#eee;display:grid;place-items:center;height:100vh;margin:0'>\
-         <main style='text-align:center'><p>{}</p><p><a style='color:#5cb2ff' href='/'>Back to Glass</a></p></main>",
+         <meta name=color-scheme content='light dark'>\
+         <body style='font:16px/1.5 system-ui;background:light-dark(#eef3f1,#071412);color:light-dark(#0a211d,#ebf5f1);display:grid;place-items:center;height:100vh;margin:0'>\
+         <main style='text-align:center'><p>{}</p><p><a style='color:light-dark(#0b6b57,#7fe0c0)' href='/'>Back to Glass</a></p></main>",
         msg.replace('<', "&lt;")
     );
     (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()

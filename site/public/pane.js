@@ -30,7 +30,7 @@ float box(vec2 p, vec2 half_, float r) { vec2 q = abs(p) - half_ + r; return len
 
 vec3 ribbed(vec2 px) {
   float wave = px.x / rib * 6.28318;                  // soft, rounded ribs: gentle enough that nothing repeats
-  vec2 at = vec2(px.x - sin(wave) * rib * .14, px.y);
+  vec2 at = vec2(px.x - sin(wave) * rib * .015, px.y);
   vec3 c = vec3(0.);
   float sum = 0.;
   for (int i = -4; i <= 4; i++) for (int j = -4; j <= 4; j++) {   // frost

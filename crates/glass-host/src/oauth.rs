@@ -1981,10 +1981,10 @@ fn page(status: StatusCode, title: &str, body: &str, waiting: Option<&str>) -> R
     let html = format!(
         "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\">\
          <meta name=referrer content=same-origin><title>{t} · Glass</title><style>\
-         :root{{color-scheme:dark;font:16px/1.5 -apple-system,system-ui,sans-serif}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0b0d;color:#f2f2f4}}\
-         main{{max-width:380px;padding:32px 24px}}a{{color:inherit}}h1{{font-size:20px;margin:0 0 16px}}.who{{display:flex;flex-direction:column;margin:0}}.who span,.dim{{color:#9a9aa3;font-size:14px}}\
-         ul{{padding-left:18px;color:#c9c9cf}}button:disabled{{opacity:.5}}button{{font:inherit;padding:10px 18px;border-radius:10px;border:1px solid #333;background:#1c1c20;color:inherit;margin-right:8px;cursor:pointer}}\
-         .primary{{background:#f2f2f4;color:#0b0b0d;border-color:#f2f2f4}}.number{{font-size:56px;font-weight:600;letter-spacing:4px;margin:4px 0}}</style>\
+         :root{{color-scheme:light dark;font:16px/1.5 -apple-system,system-ui,sans-serif}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:light-dark(#eef3f1,#071412);color:light-dark(#0a211d,#ebf5f1)}}\
+         main{{max-width:380px;padding:32px 24px}}a{{color:inherit}}h1{{font-size:20px;margin:0 0 16px}}.who{{display:flex;flex-direction:column;margin:0}}.who span,.dim{{color:light-dark(#3f5b55,#a5bbb4);font-size:14px}}\
+         ul{{padding-left:18px;color:light-dark(#22403a,#cfdfd9)}}button:disabled{{opacity:.5}}button{{font:inherit;padding:10px 18px;border-radius:10px;border:1px solid light-dark(#c3d0cb,#2b443e);background:light-dark(#f9fbfa,#12251f);color:inherit;margin-right:8px;cursor:pointer}}\
+         .primary{{background:light-dark(#0b6b57,#7fe0c0);color:light-dark(#fff,#04140f);border-color:transparent}}.number{{font-size:56px;font-weight:600;letter-spacing:4px;margin:4px 0}}</style>\
          <main><h1>{t}</h1>{body}</main>{poll}",
         t = esc(title)
     );

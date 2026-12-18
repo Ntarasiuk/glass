@@ -2,20 +2,20 @@
 path: /vs/parsec
 title: Glass vs Parsec: a Parsec alternative for Mac and iPad
 label: Glass vs Parsec
-description: Parsec is built for Windows gaming hosts and has no iPad client. Glass reaches Mac and Linux from any browser, iPad included. Compared side by side.
+description: Parsec is built for Windows gaming hosts and has no iPad client. Glass reaches Mac, Windows and Linux from any browser, iPad included.
 order: 11
 ---
 
 # Glass vs Parsec
 
-**Short answer:** **Parsec** is a low-latency streamer built around Windows gaming PCs. It hosts on Windows and macOS (with fewer features on a Mac), has no Linux host, and has no iPad or iPhone client, not even in Safari. **Glass** hosts on Mac and Linux and runs in any browser, iPad included, at about 20 ms. Choose Parsec for streaming games from a Windows PC; choose Glass to use your Mac or Linux computer from an iPad, phone or browser.
+**Short answer:** **Parsec** is a low-latency streamer built around Windows gaming PCs. It hosts on Windows and macOS (with fewer features on a Mac), has no Linux host, and has no iPad or iPhone client, not even in Safari. **Glass** hosts on Mac, Windows and Linux (the last two in beta) and runs in any browser, iPad included, at about 20 ms. Choose Parsec for streaming games from a Windows PC; choose Glass to use your own computer from an iPad, phone or browser.
 
 ## Compared
 
 | | Glass | Parsec |
 |---|---|---|
 | Price | Free, open source (MIT) | Free for personal, non-commercial use; Warp from $8.33/user/month (billed yearly) |
-| Computers you control | macOS 13+, Linux on Wayland or X11 (beta) | Windows and macOS; no Linux host |
+| Computers you control | macOS 13+, Windows 10 and 11 (beta), Linux on Wayland or X11 (beta) | Windows and macOS; no Linux host |
 | On a Mac host | Everything Glass does | No 4:4:4 colour, gamepads, microphone, camera or browser clients |
 | iPad and iPhone | Safari is the client | Not supported, including the web app in Safari |
 | What you control it from | Any modern browser | Apps for Windows, macOS, Ubuntu and Android; Chromium browsers (not for Mac hosts) |
@@ -29,7 +29,8 @@ Sources: [Parsec pricing](https://parsec.app/pricing), [hardware and software co
 ## Where Parsec is the better choice
 
 - **Gaming on a Windows PC**, with controllers and very high frame rates.
-- **Windows hosts** in general, and teams already on Parsec's Warp or Teams plans.
+- **An established Windows host.** Glass's is in beta.
+- **Teams already on Parsec's** Warp or Teams plans.
 
 ## Where Glass is the better choice
 

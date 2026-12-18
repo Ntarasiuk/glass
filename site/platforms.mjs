@@ -74,7 +74,6 @@ export const HOST_PAGES = [
       ['Game controllers', 'Controllers on your iPad or laptop reach the PC as an Xbox 360 controller, with the free ViGEmBus driver.'],
       ['A terminal in the viewer', 'PowerShell in the viewer, through ConPTY. Agents get <code>run_command</code> once you turn it on.'],
       ['Agents read windows as text', '<code>glass mcp</code> reads an app’s window through UI Automation and presses buttons or fills fields without moving your pointer.'],
-      ['One window', 'Stream a single app’s window instead of the whole display.'],
       ['The Glass app', 'In the Start menu and the tray: setup, who’s connected, links with QR codes, machines, history, agents and settings.'],
     ],
     notes: [

@@ -67,7 +67,14 @@
     .help li::before { content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: rgb(var(--ink) / 0.07); font-weight: 650; }
     .help li strong { display: block; font-size: 18px; margin-bottom: 4px; }
     .help li span { color: var(--text-dim); }
-    .help .command { margin-top: 12px; max-width: none; }
+    .help .command { margin-top: 14px; max-width: none; }
+    .help .command + span { display: block; margin-top: 22px; }
+    @media (max-width: 560px) {
+      /* The whole line has to be readable: someone reads it out over the phone. */
+      .help li { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+      .help .command { gap: 8px; padding-left: 12px; }
+      .help .command code { font-size: clamp(11.5px, 3.05vw, 13.5px); letter-spacing: -0.02em; white-space: normal; }
+    }
     #code-form { display: flex; gap: 10px; margin-top: 12px; }
     #code-form ui-input { display: contents; }
     #code { flex: 1; min-width: 0; padding: 14px 16px; border-radius: 8px; border: 1px solid rgb(var(--ink) / 0.12); background: var(--field); color: inherit;

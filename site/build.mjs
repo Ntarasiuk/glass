@@ -50,7 +50,7 @@ const ORG = {
   name: 'Glass',
   alternateName: ['Glass remote desktop', 'glassdesk.dev'],
   url: `${SITE}/`,
-  description: 'Glass makes a free, open-source, low-latency remote desktop for Mac and Linux that you use from any browser.',
+  description: 'Glass makes a free, open-source, low-latency remote desktop for Mac, Windows and Linux that you use from any browser.',
   logo: { '@type': 'ImageObject', '@id': `${SITE}/#logo`, url: `${SITE}/icon-512.png`, width: 512, height: 512, caption: 'Glass' },
   image: { '@id': `${SITE}/#logo` },
   founder: { '@id': `${SITE}/#author` },
@@ -190,7 +190,7 @@ const docsLd = {
     { '@type': 'FAQPage', '@id': `${SITE}/docs#faq`, url: `${SITE}/docs#faq`, mainEntity: faq },
   ],
 };
-const ogImageAlt = 'Glass: your computer, in any browser. About 20 ms from your Mac or Linux screen to an iPad, phone or laptop.';
+const ogImageAlt = 'Glass: your computer, in any browser. About 20 ms from your Mac, Windows or Linux screen to an iPad, phone or laptop.';
 const body = marked.parse(docs.replace(/^# Glass\n/, '# Glass documentation\n'));
 mkdirSync('public/docs', { recursive: true });
 writeFileSync(
@@ -332,14 +332,14 @@ for (const g of guides) {
 <p class="updated">Updated <time datetime="${modified}">${human(modified)}</time> · by <a href="https://github.com/Ntarasiuk">Nathan Tarasiuk</a>, who makes Glass</p>
 ${h1}
 <div class="command lg-glass-surface g-install" data-lg-preset="control" data-copy="curl -fsSL glassdesk.dev | sh"><code><span class="prompt" aria-hidden="true">$</span> curl -fsSL glassdesk.dev | sh</code><ui-button><button type="button" class="copy">Copy</button></ui-button></div>
-<p class="hint g-hint">Run it on the Mac or Linux computer you want to reach. Free and <a href="https://github.com/Ntarasiuk/glass">open source</a>.</p></div>
+<p class="hint g-hint">Run it on the Mac or Linux computer you want to reach (<a href="/windows">on Windows?</a>). Free and <a href="https://github.com/Ntarasiuk/glass">open source</a>.</p></div>
 ${answer}
 </header>
 ${toc ? `<nav class="toc" aria-label="On this page"><span>On this page</span>${toc}</nav>` : ''}
 <div class="g-body">
 ${rest}
 </div>
-<figure class="shot"><img src="/og.png" width="1200" height="630" loading="lazy" alt="Glass: your computer, in any browser. About 20 ms from your Mac or Linux screen to an iPad, phone or laptop. Install with curl -fsSL glassdesk.dev | sh."><figcaption>Glass installs with one line on the Mac or Linux computer; you open it from any browser.</figcaption></figure>
+<figure class="shot"><img src="/og.png" width="1200" height="630" loading="lazy" alt="Glass: your computer, in any browser. About 20 ms from your Mac, Windows or Linux screen to an iPad, phone or laptop. Install with curl -fsSL glassdesk.dev | sh."><figcaption>Glass installs with one line on the computer you control; you open it from any browser.</figcaption></figure>
 <aside class="about"><h2>How this page was checked</h2><p>Written by <a href="https://github.com/Ntarasiuk">Nathan Tarasiuk</a>, who builds Glass. Every claim about another product links to that product's own page or documentation, checked on ${human(modified)}; Glass's own numbers come from its built-in latency meter on a home network. Products change: if something here is out of date, <a href="/features#feedback">tell us</a> and it gets fixed.</p></aside>
 <aside class="related"><h2>More guides</h2><ul>${related}</ul></aside>`,
   });
@@ -347,7 +347,7 @@ ${rest}
 const guidesModified = guides.map((g) => lastModified(g.src)).sort().at(-1) ?? lastModified('build.mjs');
 writePage('/guides', {
   title: 'Remote desktop guides and comparisons · Glass',
-  description: 'Honest guides to controlling a Mac or Linux computer remotely, and how Glass compares with Jump Desktop, Parsec, RustDesk and Apple Sidecar.',
+  description: 'Honest guides to controlling a Mac, Windows or Linux computer remotely, and how Glass compares with Jump Desktop, Parsec, RustDesk and Apple Sidecar.',
   modified: guidesModified,
   type: 'website',
   mainClass: 'doc guide guide-index',
@@ -365,7 +365,7 @@ writePage('/guides', {
     },
   ],
   body: `<h1>Guides and comparisons</h1>
-<p class="lede">Glass is a free, open-source remote desktop for Mac and Linux, used from any browser. These pages answer the questions people ask before choosing one, including when another tool fits better.</p>
+<p class="lede">Glass is a free, open-source remote desktop for Mac, Windows and Linux, used from any browser. These pages answer the questions people ask before choosing one, including when another tool fits better.</p>
 <ul class="guide-list">${guides.map((g) => `<li><a href="${g.path}"><strong>${esc(g.title)}</strong><span>${esc(g.description)}</span></a></li>`).join('')}</ul>`,
 });
 
@@ -411,7 +411,7 @@ function writePage(path, { title, description, modified, type, graph, body: cont
     <main class="${mainClass}">
 ${content}
 <div class="command lg-glass-surface cta" data-lg-preset="control" data-copy="curl -fsSL glassdesk.dev | sh"><code><span class="prompt" aria-hidden="true">$</span> curl -fsSL glassdesk.dev | sh</code><ui-button><button type="button" class="copy">Copy</button></ui-button></div>
-<p class="hint">Try Glass: run this on the Mac or Linux computer you want to reach. Free and <a href="https://github.com/Ntarasiuk/glass">open source</a>.</p>
+<p class="hint">Try Glass: run this on the Mac or Linux computer you want to reach (<a href="/windows">on Windows?</a>). Free and <a href="https://github.com/Ntarasiuk/glass">open source</a>.</p>
     </main>
     ${footer(modified, { wrap: false })}
   </div>
@@ -428,7 +428,7 @@ const changelogModified = lastModified('../CHANGELOG.md');
 writeFileSync('public/changelog.md', changelog);
 writePage('/changelog', {
   title: 'Glass changelog: what changed in each release',
-  description: 'What changed in each release of Glass, the free, open-source remote desktop for Mac and Linux.',
+  description: 'What changed in each release of Glass, the free, open-source remote desktop for Mac, Windows and Linux.',
   modified: changelogModified,
   type: 'article',
   graph: [{ '@type': 'WebPage', '@id': `${SITE}/changelog`, url: `${SITE}/changelog`, name: 'Glass changelog', dateModified: changelogModified, inLanguage: 'en' }],
