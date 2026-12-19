@@ -131,8 +131,49 @@ async function networkFirst(request, timeoutMs) {
   }
 }
 
+/** A file by its versioned address (`v/<version>/…`): its version, else undefined. */
+function versionOf(url) {
+  if (url.origin !== self.location.origin) return undefined;
+  const scope = new URL(self.registration.scope).pathname;
+  if (!url.pathname.startsWith(scope)) return undefined;
+  return /^v\/(\d+)\/[\w./-]+$/.exec(url.pathname.slice(scope.length))?.[1];
+}
+
+/**
+ * A versioned file never changes: the copy answers, and the host is only asked the first
+ * time. Copies of other versions go once a newer one is in (the host's files changed).
+ */
+async function cacheFirst(request, version) {
+  const cache = await caches.open(SHELL_CACHE);
+  const key = request.url.replace(/[?#].*$/, '');
+  const cached = await cache.match(key);
+  if (cached) return cached;
+  const response = await fetch(request);
+  // Only what the host says may be kept: an older page asking by its own version isn't.
+  if (response.ok && /immutable/.test(response.headers.get('cache-control') ?? '')) {
+    cache.put(key, response.clone()).then(() => dropOtherVersions(cache, version)).catch(() => {});
+  }
+  return response;
+}
+
+let newestVersion;
+async function dropOtherVersions(cache, version) {
+  if (version === newestVersion) return;
+  newestVersion = version;
+  const scope = new URL(self.registration.scope).pathname;
+  for (const request of await cache.keys()) {
+    const other = /^v\/(\d+)\//.exec(new URL(request.url).pathname.slice(scope.length))?.[1];
+    if (other !== undefined && other !== version) cache.delete(request);
+  }
+}
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
+  const version = e.request.method === 'GET' ? versionOf(url) : undefined;
+  if (version !== undefined) {
+    e.respondWith(cacheFirst(e.request, version));
+    return;
+  }
   if (e.request.method === 'GET' && isShell(url)) {
     e.respondWith(networkFirst(e.request, e.request.mode === 'navigate' ? NAVIGATE_TIMEOUT_MS : 0));
     return;

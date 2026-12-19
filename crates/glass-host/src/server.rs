@@ -14,6 +14,7 @@ use glass_proto::{
     INPUT_EVENT_LEN, InputEvent, KIND_KEYFRAME_REQUEST, KIND_MIC, KIND_NACK, KIND_PING, MAX_STREAMS,
 };
 use tokio::sync::{broadcast, mpsc};
+use tower_http::compression::CompressionLayer;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing::{info, warn};
@@ -153,7 +154,7 @@ pub async fn run(
     let config_tls_name = nearby_tls_name.clone().flatten();
     let client_config = move || {
         let (wt_host, self_signed, tls_name) = (wt_host.clone(), self_signed.clone(), config_tls_name.clone());
-        let version = web_version(&version_dir);
+        let version = crate::web_assets::version(&version_dir);
         async move {
             // A host that slept past the renewal date replaces it before a viewer pins it.
             let cert_hash = match self_signed {
@@ -163,7 +164,7 @@ pub async fn run(
                 }
                 None => None,
             };
-            Json(serde_json::json!({
+            serde_json::json!({
                 "wtPort": wt_port,
                 "wtHost": wt_host,
                 // Who this is, for an app that remembers it (and finds it again over a VPN).
@@ -175,8 +176,14 @@ pub async fn run(
                 // The sign-in screen offers single sign-on.
                 "sso": crate::oidc::enabled(),
                 "ldap": crate::ldap::enabled(),
-            }))
+            })
         }
+    };
+    // The page carries the same answer, so it needn't ask before it connects.
+    let page_config = client_config.clone();
+    let client_config = move || {
+        let config = client_config.clone();
+        async move { Json(config().await) }
     };
     let _ = SHARED.set(shared.clone());
     let _ = CLIENT_LOG.set(client_log.clone());
@@ -216,9 +223,12 @@ pub async fn run(
             "/log",
             post(move |body: String| append_client_log(client_log.clone(), body)),
         )
-        .fallback_service(ServeDir::new(web_dir))
-        // The client is tiny and changes often; never let a stale worker linger.
-        .layer(SetResponseHeaderLayer::overriding(
+        // The viewer's files, smaller on the way: they're most of what opening Glass sends.
+        .merge(crate::web_assets::routes(web_dir.clone(), page_config).layer(CompressionLayer::new()))
+        .fallback_service(tower::ServiceBuilder::new().layer(CompressionLayer::new()).service(ServeDir::new(web_dir)))
+        // Nothing is kept by a browser but the viewer's files by their versioned addresses
+        // (web_assets): a file that changes has a new one, so no stale worker lingers.
+        .layer(SetResponseHeaderLayer::if_not_present(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
         ))
@@ -472,6 +482,10 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
     // Sent fragments, kept a moment for viewers that ask for lost ones again.
     let mut sent_frames = crate::retransmit::SentFrames::default();
     let nack_on = Arc::new(AtomicBool::new(false));
+    // Parity with each frame, for viewers that rebuild a lost fragment from it ("fec").
+    let fec_on = Arc::new(AtomicBool::new(false));
+    // When this viewer last asked for something again: its link is losing packets.
+    let mut lost_at: Option<std::time::Instant> = None;
 
     // The page pings every 500 ms; a session that stops hearing from it is a page that's
     // gone (Safari can keep a dead page's connection alive), or one suspended in the
@@ -592,7 +606,8 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         }
                         link.drained(datagrams_queued(&conn, datagram_capacity), now);
                         let sent = nack_on.load(Ordering::Relaxed).then_some(&mut sent_frames);
-                        let (id, bytes) = send_frame(&conn, &frame, next_id, sent)?;
+                        let fec = fec_on.load(Ordering::Relaxed).then(|| lost_at.is_some_and(|t| now.duration_since(t) < FEC_AFTER_LOSS));
+                        let (id, bytes) = send_frame(&conn, &frame, next_id, sent, fec)?;
                         if bytes > 0 {
                             link.sent(frame.stream, id, bytes, now);
                         }
@@ -647,6 +662,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         }
                         Some(&KIND_NACK) if authed.load(Ordering::Relaxed) => {
                             if let Some((stream, id, fragments)) = glass_proto::read_nack(&dgram) {
+                                lost_at = Some(std::time::Instant::now());
                                 match sent_frames.again(stream, id, &fragments) {
                                     Some(dgrams) => {
                                         for d in dgrams {
@@ -690,6 +706,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         keyed: keyed.clone(),
                         sized: sized.clone(),
                         nack_on: nack_on.clone(),
+                        fec_on: fec_on.clone(),
                         ctl_tx: ctl_tx.clone(),
                         relayed: relayed.clone(),
                         perms: perms.clone(),
@@ -721,6 +738,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         keyed: keyed.clone(),
                         sized: sized.clone(),
                         nack_on: nack_on.clone(),
+                        fec_on: fec_on.clone(),
                         ctl_tx: ctl_tx.clone(),
                         relayed: relayed.clone(),
                         perms: perms.clone(),
@@ -760,6 +778,8 @@ struct SessionCtx {
     sized: Arc<FirstSize>,
     /// The viewer asks for lost fragments again ("nack" in hello's codecs).
     nack_on: Arc<AtomicBool>,
+    /// The viewer rebuilds lost fragments from parity ("fec" in hello's codecs).
+    fec_on: Arc<AtomicBool>,
     ctl_tx: mpsc::UnboundedSender<ServerMsg>,
     /// The real address of a WebRTC viewer (the connection itself is loopback).
     relayed: Option<crate::remote::Relay>,
@@ -1397,6 +1417,7 @@ async fn control(
     // System audio as Opus where the viewer decodes it (WebCodecs); PCM otherwise (Safari < 26).
     ctx.audio.set_opus(codecs.iter().any(|c| c == "opus"));
     ctx.nack_on.store(codecs.iter().any(|c| c == "nack"), Ordering::Relaxed);
+    ctx.fec_on.store(codecs.iter().any(|c| c == "fec") && std::env::var("GLASS_FEC").as_deref() != Ok("0"), Ordering::Relaxed);
     let mut sharp_on = false;
     let thumbs_busy = Arc::new(AtomicBool::new(false));
     let thumbs_sent = Arc::new(std::sync::Mutex::new(crate::thumbs::Sent::default()));
@@ -3325,6 +3346,11 @@ async fn uni_stream(ctx: SessionCtx, mut stream: RecvStream) -> Result<()> {
     Ok(())
 }
 
+/// Frames of up to this many fragments carry parity on any link: it costs one small datagram.
+const FEC_ALWAYS_UP_TO: usize = 2;
+/// Larger frames carry it for this long after the viewer last asked for a lost fragment.
+const FEC_AFTER_LOSS: Duration = Duration::from_secs(30);
+
 /// Frame ids are per session so the client sees a gap only when this session lost a frame.
 /// Returns the frame's id and the bytes sent (0 if test mode dropped it).
 fn send_frame(
@@ -3332,8 +3358,10 @@ fn send_frame(
     frame: &EncodedFrame,
     next_id: &mut u32,
     sent: Option<&mut crate::retransmit::SentFrames>,
+    fec: Option<bool>,
 ) -> Result<(u32, usize)> {
-    let max = conn.max_datagram_size().unwrap_or(1200);
+    // Parity is 4 bytes longer than what it stands for, and has to fit too.
+    let max = conn.max_datagram_size().unwrap_or(1200) - if fec.is_some() { glass_proto::PARITY_HEADER_LEN - glass_proto::VIDEO_HEADER_LEN } else { 0 };
     let id = *next_id;
     *next_id = next_id.wrapping_add(1);
     // Test-mode fault injection: a dropped frame leaves a gap in the ids.
@@ -3368,6 +3396,14 @@ fn send_frame(
     for dgram in &dgrams {
         bytes += dgram.len();
         conn.send_datagram(dgram.as_slice())?;
+    }
+    // A small frame always (a keystroke's worth of picture, and nothing may follow it to
+    // show it was lost); a large one only on a link that has been losing packets.
+    if fec.is_some_and(|lossy| lossy || dgrams.len() <= FEC_ALWAYS_UP_TO) {
+        for dgram in glass_proto::parity(&dgrams) {
+            bytes += dgram.len();
+            conn.send_datagram(dgram)?;
+        }
     }
     if let Some(sent) = sent {
         sent.remember(frame.stream, id, dgrams);
@@ -3709,18 +3745,6 @@ fn write_whole(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Changes whenever a web client file changes, so open tabs know to reload.
-fn web_version(dir: &std::path::Path) -> String {
-    let newest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
-        .max()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    format!("{}", newest.as_millis())
-}
-
 /// Client log batches arrive as JSON lines; appended verbatim with a receive timestamp.
 /// Feeds one congestion report (from a client, or the WebRTC bridge) to the adaptive bitrate.
 fn apply_rate_report(shared: &Shared, report: crate::rate::Report) {
