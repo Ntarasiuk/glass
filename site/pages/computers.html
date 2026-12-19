@@ -182,10 +182,13 @@
   {{footer}}
   <script src="/site.js" type="module"></script>
   <script type="module">
-    import '/app/vendor/ui-sdk/web.js';
-    import { createConfirm } from '/app/vendor/ui-sdk/web/alert-dialog.js';
-    // Properties set before an element upgrades would hide its own.
-    await Promise.all(['ui-button', 'ui-checkbox', 'ui-collapsible', 'ui-dialog', 'ui-input', 'ui-number-input'].map((tag) => customElements.whenDefined(tag)));
+    // Loaded before anything else: properties set before an element upgrades would hide its own.
+    const [{ createConfirm }] = await Promise.all(
+      ['alert-dialog', 'button', 'checkbox', 'collapsible', 'dialog', 'input', 'number-input'].map((name) => import(`/app/vendor/ui-sdk/web/${name}.js`)),
+    ).catch((error) => {
+      document.getElementById('account-note').textContent = 'Part of this page didn\'t load. Check your connection, then reload.';
+      throw error;
+    });
     // The computers this browser opened from anywhere (glass.remotes, kept by /app/), and
     // whether each is online: the introducer knows which hosts are connected to it.
     const REMOTES_KEY = 'glass.remotes';

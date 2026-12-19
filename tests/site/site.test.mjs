@@ -66,6 +66,12 @@ test('the remote-access client is served at /app/, where its relative URLs resol
   assert.equal(new URL(bare.headers.get('location')).pathname, '/app/');
 });
 
+test('copy buttons do not depend on anything else loading', async () => {
+  const js = await (await get('/site.js')).text();
+  assert.doesNotMatch(js, /^import /m, 'a static import that fails would stop the whole script');
+  assert.doesNotMatch(js.replace(/\/\/.*/g, ''), /\?\.[a-z(\[]|\?\?/i, 'older browsers cannot parse ?. or ??');
+});
+
 const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
 const browse = (path) => fetch(`${BASE}${path}`, { headers: { 'user-agent': BROWSER, 'accept-language': 'en', 'sec-fetch-mode': 'navigate' } });
 
