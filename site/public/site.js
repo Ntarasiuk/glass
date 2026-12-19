@@ -1,16 +1,19 @@
 // Shared by the site's pages: copy buttons, the feedback form and the glass.
 
-import { lens } from '/glassy/lens.js';
-import '/pane.js';
-import '/app/vendor/ui-sdk/web.js';
+// Each loads on its own: one that fails (a dropped connection, a browser too old for its syntax) must not
+// take the copy buttons with it. Keep this file's own syntax old for the same reason (no ?. or ??).
+const optional = (url) => import(url).catch((error) => { console.warn('not loaded', url, error); return {}; });
+optional('/pane.js');
+optional('/app/vendor/ui-sdk/web.js');
 
 for (const block of document.querySelectorAll('.command')) {
   const button = block.querySelector('.copy');
-  button.closest('ui-button').addEventListener('action', async () => {
+  // The button's own click, not <ui-button>'s action: that only fires once the component has loaded.
+  button.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(block.dataset.copy);
       button.textContent = 'Copied';
-      globalThis.agentlens?.track('copy_command', { command: block.dataset.copy.slice(0, 100) });
+      if (window.agentlens) window.agentlens.track('copy_command', { command: block.dataset.copy.slice(0, 100) });
     } catch {
       getSelection().selectAllChildren(block.querySelector('code'));
       button.textContent = 'Press ⌘C';
@@ -21,7 +24,7 @@ for (const block of document.querySelectorAll('.command')) {
 
 // Mac/Linux or Windows commands: the switch flips them and remembers the choice.
 for (const button of document.querySelectorAll('.os-switch')) {
-  button.closest('ui-button').addEventListener('action', () => {
+  button.addEventListener('click', () => {
     const win = document.documentElement.classList.toggle('os-win');
     try { localStorage.setItem('glass-os', win ? 'win' : 'unix'); } catch {}
   });
@@ -54,10 +57,11 @@ if (form) {
 }
 
 // Glass surfaces: Glassy UI's grain, and its edge lens where the browser can run it.
-for (const surface of document.querySelectorAll('.lg-glass-surface')) {
+const surfaces = document.querySelectorAll('.lg-glass-surface');
+for (const surface of surfaces) {
   const noise = document.createElement('span');
   noise.className = 'lg-noise';
-  noise.ariaHidden = 'true';
+  noise.setAttribute('aria-hidden', 'true');
   surface.prepend(noise);
-  lens(surface);
 }
+optional('/glassy/lens.js').then(({ lens }) => { if (lens) surfaces.forEach((surface) => lens(surface)); });
