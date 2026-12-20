@@ -143,6 +143,13 @@ On a Mac (Accessibility) or a Windows PC (UI Automation), `snapshot` reads an ap
 
 Only the computer's owner can drive it: your own tailnet devices, or this computer's token (which `glass mcp` reads by itself on this computer). Guests and links can't. Under the hood it's an HTTP API at `https://<computer>/agent/v1/` (`POST /agent/v1/act` with `{"action": "click", "x": 640, "y": 400}` and so on, sent as `Content-Type: application/json`), if you'd rather call it directly.
 
+## Use Skydive and Codex from another device
+
+Skydive (OpenAI's computer use) and Codex run in the ChatGPT desktop app. Open that computer in Glass from a tablet, a phone or another computer and use them as you would sitting at it: nothing to add, no MCP server. [Step by step](https://glassdesk.dev/guides/skydive-codex-remote).
+
+- They're apps on the computer, not agents working through Glass, so stop and approve them in the app. Glass's agent banner, **Pause** and **Stop** don't cover them.
+- **With the privacy screen on**, they can still click and type, while the computer's own keyboard and mouse stay blocked.
+
 ## Chat with Claude Code
 
 If the computer you're viewing has [Claude Code](https://claude.com/claude-code) installed and signed in, the toolbar shows Claude's mark. Chats run there, headless, on that computer's own subscription, in a folder you choose; replies stream into the viewer.
