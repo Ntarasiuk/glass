@@ -69,23 +69,28 @@ export function attachGamepads({ send, onConnect = () => {}, log = () => {} }) {
   }
   const start = () => { if (enabled && last.size && !frame) frame = requestAnimationFrame(poll); };
 
-  addEventListener('gamepadconnected', (e) => {
-    if (!enabled) return;
+  const onConnected = (e) => {
+    if (last.has(slot(e.gamepad))) return;
     connected(e.gamepad);
     start();
-  });
-  addEventListener('gamepaddisconnected', (e) => {
+  };
+  const onDisconnected = (e) => {
     const n = slot(e.gamepad);
-    if (!last.delete(n) || !enabled) return;
+    if (!last.delete(n)) return;
     send(Input.PAD_CONNECTED, { button: n, a: 0 });
     log('info', 'gamepad disconnected', { slot: n });
-  });
+  };
 
   return {
     /** On when the host supports controllers and this session may send input. */
     setEnabled(on) {
       if (on === enabled) return;
       enabled = on;
+      // Only while it's on: listening is enough for Chrome on Android to keep the arrow keys of
+      // a Bluetooth keyboard that also says it's a joystick for the Gamepad API, with no keydown.
+      const listen = on ? addEventListener : removeEventListener;
+      listen('gamepadconnected', onConnected);
+      listen('gamepaddisconnected', onDisconnected);
       if (!on) {
         for (const n of last.keys()) send(Input.PAD_CONNECTED, { button: n, a: 0 });
         last.clear();

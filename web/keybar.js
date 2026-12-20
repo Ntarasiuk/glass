@@ -40,6 +40,9 @@ export function createKeyBar({ keySink, screens, sendCombo, K, storage, watch, o
   bar.id = 'key-bar';
   bar.className = 'glass hidden';
   bar.setAttribute('aria-label', 'Keys');
+  // Anywhere on it, the gaps between keys too. And `mousedown` as well: on the second of two
+  // quick taps iOS sends one even though `pointerdown` was cancelled, and it moves the focus.
+  for (const ev of ['pointerdown', 'mousedown']) bar.addEventListener(ev, (e) => e.preventDefault(), { capture: true });
   const item = (b) => {
     const wrap = document.createElement('ui-toolbar-button');
     wrap.append(b);
@@ -62,7 +65,6 @@ export function createKeyBar({ keySink, screens, sendCombo, K, storage, watch, o
     let timer;
     const stop = () => clearTimeout(timer);
     b.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); // keep the keyboard up
       stop();
       sendCombo(codes);
       if (!repeats) return;
@@ -79,7 +81,6 @@ export function createKeyBar({ keySink, screens, sendCombo, K, storage, watch, o
   hide.title = 'Hide keyboard';
   hide.setAttribute('aria-label', 'Hide keyboard');
   hide.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
-  hide.addEventListener('pointerdown', (e) => e.preventDefault());
   hide.addEventListener('click', () => {
     keySink.inputMode = 'none';
     keySink.blur();
