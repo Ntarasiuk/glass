@@ -384,6 +384,23 @@ it('the on-screen keyboard leaves the picture alone when what was tapped stays i
   expect(await pictureTop(page)).toBe(0);
 });
 
+it('the keys above the keyboard never take the focus, which would close it', async ({ browser, host }) => {
+  const page = await phoneWithKeyboard(browser, host);
+  await page.evaluate(() => window.keyboard(400));
+  await expect(page.locator('#key-bar')).toBeVisible();
+  await host.clearInput();
+  // iOS sends `mousedown` for the second of two quick taps though `pointerdown` was cancelled.
+  const taken = await page.evaluate(() => {
+    const bar = document.getElementById('key-bar');
+    const down = (el, type) => el.dispatchEvent(new (type === 'mousedown' ? MouseEvent : PointerEvent)(type, { bubbles: true, cancelable: true }));
+    return [bar.querySelector('[aria-label="Up"]'), bar].flatMap((el) => ['pointerdown', 'mousedown'].map((type) => down(el, type)));
+  });
+  expect(taken).toEqual([false, false, false, false]);
+  const up = 0x7e;
+  await expect.poll(async () => (await host.input('keydown')).events.map((e) => e.keycode)).toContain(up);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe('keys');
+});
+
 it('trackpad mode: the keyboard keeps the cursor in view, and the view follows it', async ({ browser, host }) => {
   const page = await phoneWithKeyboard(browser, host, true);
   const cursorY = () => page.evaluate(() => document.getElementById('tp-cursor').getBoundingClientRect().top);
