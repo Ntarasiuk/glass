@@ -287,14 +287,28 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
 
   // Keys pressed in a menu, popover or dialog are for it, not the remote keyboard.
   // So are Enter, Space and the arrows on a toolbar button reached with the keyboard (one
-  // focused by a click keeps sending them to the remote, as before).
+  // focused by a click keeps sending them to the remote, as before). How it was reached is
+  // settled when it takes the focus: from the first key pressed after a click, the browser
+  // calls a clicked button :focus-visible too.
   const POPUPS = '[data-slot$="menu-content"], [data-slot="drawer-content"], [data-slot="popover-content"], [data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="toast-region"]';
   const TOOLBAR_KEYS = new Set(['Enter', ' ', 'ArrowDown', 'ArrowUp']);
+  let focusedButton; // stays while the window is in the background: coming back isn't reaching it
+  let reachedByKeyboard = false;
+  toolbar.addEventListener('focusin', (e) => {
+    if (e.target === focusedButton) return;
+    focusedButton = e.target;
+    reachedByKeyboard = e.target.matches(':focus-visible');
+  });
+  toolbar.addEventListener('focusout', (e) => {
+    if (document.activeElement !== e.target) focusedButton = undefined;
+  });
+  // Back to the pointer, on the screen say (which leaves the focus where it is).
+  document.addEventListener('pointerdown', () => { reachedByKeyboard = false; }, { capture: true });
   for (const type of ['keydown', 'keyup', 'keypress']) {
     document.addEventListener(type, (e) => {
       if (!(e.target instanceof Element)) return;
       if (e.target.closest(POPUPS)) e.stopPropagation();
-      else if (TOOLBAR_KEYS.has(e.key) && e.target.closest('#toolbar') && e.target.matches(':focus-visible')) e.stopPropagation();
+      else if (TOOLBAR_KEYS.has(e.key) && reachedByKeyboard && e.target.closest('#toolbar')) e.stopPropagation();
     });
   }
   // Opened while typing on the on-screen keyboard: closing goes back to typing, inside the

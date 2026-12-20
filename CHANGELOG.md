@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Viewer
+
+- **Up, Down, Enter and Space reach the computer after a click on the toolbar.** The button you clicked kept them, even once you clicked back on the screen.
+
 ## 0.24.2
 
 December 19, 2026
