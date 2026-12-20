@@ -358,8 +358,9 @@ static WOKEN: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
 /// Chromium and Electron apps expose a page's contents (and what has the focus in it) only
 /// when asked. Electron still honours AXManualAccessibility; Chrome (155 on) only
 /// AXEnhancedUserInterface, VoiceOver's switch, which also turns off its window
-/// animations, so it's set only for browsers and taken back once unused (`watch_awake`). True when
-/// this just asked (the page's tree comes a couple of seconds later).
+/// animations, so it's set only for apps known to need it (`CHROMIUM`) and taken back once
+/// unused (`watch_awake`). True when this just asked (the page's tree comes a couple of
+/// seconds later).
 fn wake_chromium(app: &Element) -> bool {
     let yes = (CFBoolean::new(true) as *const CFBoolean).cast();
     if app.set("AXManualAccessibility", yes) == AX_OK {
@@ -450,7 +451,8 @@ fn voiceover() -> bool {
     !objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str("com.apple.VoiceOver")).is_empty()
 }
 
-/// Bundle id prefixes of Chromium browsers.
+/// Bundle id prefixes of Chromium browsers, and of apps built on Chromium itself rather
+/// than Electron (Codex, whose app was once Electron's), which need the same switch.
 const CHROMIUM: &[&str] = &[
     "com.google.Chrome",
     "org.chromium.Chromium",
@@ -460,6 +462,7 @@ const CHROMIUM: &[&str] = &[
     "com.vivaldi.Vivaldi",
     "com.operasoftware.Opera",
     "ai.perplexity.comet",
+    "com.openai.codex",
 ];
 
 /// Roles that only act if they say so (web pages put a press on clickable groups).

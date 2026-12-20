@@ -2,7 +2,9 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
-## Unreleased
+## 0.24.2
+
+December 19, 2026
 
 ### Mac
 
@@ -11,6 +13,8 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Viewer
 
+- **The on-screen keyboard comes up in Codex.** Tapping its message box from a phone or tablet didn't bring up the keyboard, because the new Codex app (and the ChatGPT app built on it) hid its text fields from Glass. Agents can read its window with `snapshot` again too.
+- **A new look.** The viewer, admin page and sign-in pages match glassdesk.dev. Glass's own highlight is now green; pick Blue in the settings for the old one.
 - **Screen readers say which app window is showing.** In the displays menu's Apps list it was only highlighted.
 
 ## 0.24.1
