@@ -33,6 +33,23 @@ test('gamepad: what\'s held is released when the page loses focus, and sent agai
   assert.deepEqual(sent, [[Input.PAD_BUTTON, 0, 1], [Input.PAD_AXIS, 0, 0.5]]);
 });
 
+test('gamepad: the Gamepad API is left alone unless the host takes controllers', () => {
+  // Chrome on Android takes a Bluetooth keyboard's arrow keys for it once a page uses it (#203).
+  const listening = new Set();
+  let asked = 0;
+  globalThis.addEventListener = (type) => listening.add(type);
+  globalThis.removeEventListener = (type) => listening.delete(type);
+  Object.defineProperty(globalThis.navigator, 'getGamepads', { value: () => { asked++; return []; }, configurable: true });
+  const pads = attachGamepads({ send() {} });
+  pads.setEnabled(false);
+  pads.resend();
+  assert.deepEqual([listening.size, asked], [0, 0]);
+  pads.setEnabled(true);
+  assert.deepEqual([...listening], ['gamepadconnected', 'gamepaddisconnected']);
+  pads.setEnabled(false);
+  assert.equal(listening.size, 0);
+});
+
 function fakeElement() {
   const el = new EventTarget();
   Object.assign(el, {
