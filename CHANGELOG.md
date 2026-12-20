@@ -4,6 +4,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ## Unreleased
 
+### Mac
+
+- **Turning the privacy screen off no longer crashes Glass.** Now and then it did, which disconnected everyone until Glass restarted itself.
+
 ### Viewer
 
 - **Quick taps on the arrow keys no longer hide the keyboard.** On an iPhone or iPad, tapping a key above the keyboard twice in a row (↑↑ through a terminal's history) or between two keys closed it.

@@ -55,6 +55,7 @@ unsafe extern "C" {
     fn CFRunLoopAddSource(rl: CFRunLoopRef, source: *mut c_void, mode: *const c_void);
     fn CFRunLoopRun();
     fn CFRunLoopStop(rl: CFRunLoopRef);
+    fn CFRetain(cf: *const c_void) -> *const c_void;
     fn CFRelease(cf: *const c_void);
 }
 
@@ -78,6 +79,7 @@ const EVENT_MASK: u64 = {
 
 struct Tap {
     port: usize,
+    /// Retained: its thread can end, and free it, before `stop_tap` is done with it.
     run_loop: usize,
 }
 
@@ -203,7 +205,7 @@ fn start_tap() -> anyhow::Result<()> {
             CGEventTapEnable(port, true);
             let sent = tx.send(Ok(Tap {
                 port: port as usize,
-                run_loop: rl as usize,
+                run_loop: CFRetain(rl) as usize,
             }));
             // Too late: nobody will ever stop this one.
             if sent.is_ok() {
@@ -211,6 +213,7 @@ fn start_tap() -> anyhow::Result<()> {
             } else {
                 CGEventTapEnable(port, false);
                 CFMachPortInvalidate(port);
+                CFRelease(rl);
             }
             CFRelease(source);
             CFRelease(port);
@@ -229,6 +232,7 @@ fn stop_tap() {
             CGEventTapEnable(t.port as CFMachPortRef, false);
             CFMachPortInvalidate(t.port as CFMachPortRef);
             CFRunLoopStop(t.run_loop as CFRunLoopRef);
+            CFRelease(t.run_loop as CFRunLoopRef);
         }
     }
 }
@@ -256,5 +260,15 @@ mod tests {
             assert!(m & (1 << t) != 0, "event type {t}");
         }
         assert_eq!(m & (1 << 0), 0, "null events aren't blocked");
+    }
+
+    /// Needs the Accessibility permission. The tap lets everything through: nothing's engaged.
+    #[test]
+    #[ignore]
+    fn the_tap_can_stop_again_and_again() {
+        for _ in 0..500 {
+            super::start_tap().unwrap();
+            super::stop_tap();
+        }
     }
 }
