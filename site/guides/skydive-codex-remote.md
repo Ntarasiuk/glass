@@ -31,7 +31,7 @@ To talk instead of typing, turn on the microphone in Glass's toolbar. It reaches
 
 ## Keeping it private at the computer
 
-Glass's **privacy screen** (… › Privacy screen) blanks the computer's own display and ignores its keyboard and mouse while you're connected. Skydive and Codex can still click and type; someone standing at the computer can't. On a Mac this needs a Glass version newer than 0.24.2.
+Glass's **privacy screen** (… › Privacy screen) blanks the computer's own display and ignores its keyboard and mouse while you're connected. Skydive and Codex can still click and type; someone standing at the computer can't.
 
 With Skydive listening through the computer's own microphone, anyone in the room can still talk to it. Type your requests, or use your device's microphone.
 

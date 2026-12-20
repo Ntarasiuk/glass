@@ -4,10 +4,6 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ## Unreleased
 
-### Mac
-
-- **Skydive and Codex work with the privacy screen on.** The privacy screen ignored everything that didn't come from Glass, so OpenAI's computer use could see the screen but not click or type. Now it can, and the Mac's own keyboard and mouse stay blocked. Thanks to @maxfi.
-
 ### Viewer
 
 - **Quick taps on the arrow keys no longer hide the keyboard.** On an iPhone or iPad, tapping a key above the keyboard twice in a row (↑↑ through a terminal's history) or between two keys closed it.

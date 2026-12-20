@@ -148,7 +148,7 @@ Only the computer's owner can drive it: your own tailnet devices, or this comput
 Skydive (OpenAI's computer use) and Codex run in the ChatGPT desktop app. Open that computer in Glass from a tablet, a phone or another computer and use them as you would sitting at it: nothing to add, no MCP server. [Step by step](https://glassdesk.dev/guides/skydive-codex-remote).
 
 - They're apps on the computer, not agents working through Glass, so stop and approve them in the app. Glass's agent banner, **Pause** and **Stop** don't cover them.
-- **With the privacy screen on**, they can still click and type, while the computer's own keyboard and mouse stay blocked. On a Mac this needs a version newer than 0.24.2, and Glass lets input through only from apps signed by OpenAI; other apps that post input (key remappers, mouse utilities) stay blocked, because they pass on what someone at the Mac types. On Windows, input posted by any app gets through.
+- **With the privacy screen on**, they can still click and type, while the computer's own keyboard and mouse stay blocked.
 
 ## Chat with Claude Code
 
