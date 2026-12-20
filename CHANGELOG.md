@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Viewer
+
+- **Quick taps on the arrow keys no longer hide the keyboard.** On an iPhone or iPad, tapping a key above the keyboard twice in a row (↑↑ through a terminal's history) or between two keys closed it.
+
 ## 0.24.2
 
 December 19, 2026
