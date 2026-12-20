@@ -1,7 +1,9 @@
 //! Privacy screen on macOS: every display's gamma table goes to zero (the panel shows
 //! black, but ScreenCaptureKit captures the framebuffer before gamma, so viewers still see
 //! the desktop), and an event tap drops local keyboard and mouse events. Glass's own
-//! injected events carry a marker (`INJECTED_MARK`) and pass.
+//! injected events carry a marker (`INJECTED_MARK`) and pass, and so do those from a
+//! computer-use app you run on this Mac (`COMPUTER_USE_TEAMS`: Codex, Skydive), which would
+//! otherwise see the screen but not be able to click.
 //!
 //! Gamma changes revert when the process exits, and the tap dies with it, so a crash can't
 //! leave the computer dark or locked.
@@ -17,6 +19,15 @@ pub const SUPPORTED: bool = true;
 pub const INJECTED_MARK: i64 = 0x6c61_7373; // "lass"
 /// kCGEventSourceUserData
 pub const USER_DATA_FIELD: u32 = 42;
+/// kCGEventSourceUnixProcessID: who posted an event, 0 for a real keyboard or mouse.
+const SOURCE_PID_FIELD: u32 = 41;
+
+/// Apple developer teams whose computer-use apps may click and type while the privacy
+/// screen is on. Not every app's posted events: key remappers and mouse utilities post what
+/// someone at the computer types and moves.
+const COMPUTER_USE_TEAMS: &[&str] = &[
+    "2DC432GLL2", // OpenAI: Codex and ChatGPT, with Skydive
+];
 
 type CFMachPortRef = *mut c_void;
 type CFRunLoopRef = *mut c_void;
@@ -56,6 +67,11 @@ unsafe extern "C" {
     fn CFRunLoopRun();
     fn CFRunLoopStop(rl: CFRunLoopRef);
     fn CFRelease(cf: *const c_void);
+}
+
+unsafe extern "C" {
+    /// What the kernel knows about a process's code signature (libSystem).
+    fn csops(pid: i32, op: u32, buffer: *mut c_void, size: usize) -> i32;
 }
 
 const SESSION_TAP: u32 = 1; // kCGSessionEventTap: sees hardware and posted events
@@ -170,11 +186,41 @@ extern "C" fn on_event(_proxy: *mut c_void, ty: u32, event: CGEventRef, _info: *
     if !ENGAGED.load(Ordering::Relaxed) {
         return event;
     }
-    if unsafe { CGEventGetIntegerValueField(event, USER_DATA_FIELD) } == INJECTED_MARK {
+    let (mark, pid) =
+        unsafe { (CGEventGetIntegerValueField(event, USER_DATA_FIELD), CGEventGetIntegerValueField(event, SOURCE_PID_FIELD)) };
+    if mark == INJECTED_MARK || from_computer_use(pid) {
         event
     } else {
         std::ptr::null_mut()
     }
+}
+
+/// Whether a computer-use app posted an event.
+fn from_computer_use(pid: i64) -> bool {
+    pid > 0 && i32::try_from(pid).ok().and_then(team_of).is_some_and(|team| COMPUTER_USE_TEAMS.contains(&team.as_str()))
+}
+
+/// The developer team a running process is signed by, as the kernel checked it at launch.
+/// (The Security framework looks at the app on disk, which fails once the app has updated
+/// itself while running, as Codex does.) Two quick system calls, so fine for every event.
+fn team_of(pid: i32) -> Option<String> {
+    const CS_OPS_STATUS: u32 = 0;
+    const CS_OPS_TEAMID: u32 = 14;
+    const CS_VALID: u32 = 0x1;
+    const CS_ADHOC: u32 = 0x2;
+    /// The answer starts with a type and a length, 4 bytes each.
+    const HEADER: usize = 8;
+    let mut status = 0u32;
+    let mut team = [0u8; HEADER + 64];
+    // SAFETY: the kernel writes at most the sizes given.
+    let known = unsafe {
+        csops(pid, CS_OPS_STATUS, (&raw mut status).cast(), size_of::<u32>()) == 0
+            && csops(pid, CS_OPS_TEAMID, team.as_mut_ptr().cast(), team.len()) == 0
+    };
+    if !known || status & CS_VALID == 0 || status & CS_ADHOC != 0 {
+        return None;
+    }
+    Some(std::ffi::CStr::from_bytes_until_nul(&team[HEADER..]).ok()?.to_str().ok()?.to_string())
 }
 
 fn start_tap() -> anyhow::Result<()> {
@@ -256,5 +302,20 @@ mod tests {
             assert!(m & (1 << t) != 0, "event type {t}");
         }
         assert_eq!(m & (1 << 0), 0, "null events aren't blocked");
+    }
+
+    #[test]
+    fn only_computer_use_apps_pass() {
+        assert!(!super::from_computer_use(0), "a real keyboard or mouse");
+        assert!(!super::from_computer_use(std::process::id() as i64), "any other app");
+        assert!(!super::from_computer_use(i32::MAX as i64), "a process that's gone");
+    }
+
+    /// With Codex or Skydive running: `GLASS_TEST_PID=<its pid> cargo test -- --ignored computer_use`
+    #[test]
+    #[ignore]
+    fn a_running_computer_use_app_passes() {
+        let pid = std::env::var("GLASS_TEST_PID").unwrap().parse().unwrap();
+        assert!(super::from_computer_use(pid));
     }
 }

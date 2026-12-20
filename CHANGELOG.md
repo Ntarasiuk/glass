@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Mac
+
+- **Skydive and Codex work with the privacy screen on.** The privacy screen ignored everything that didn't come from Glass, so OpenAI's computer use could see the screen but not click or type. Now it can, and the Mac's own keyboard and mouse stay blocked. Thanks to @maxfi.
+
 ## 0.24.2
 
 December 19, 2026
