@@ -8,6 +8,12 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Skydive and Codex work with the privacy screen on.** The privacy screen ignored everything that didn't come from Glass, so OpenAI's computer use could see the screen but not click or type. Now it can, and the Mac's own keyboard and mouse stay blocked. Thanks to @maxfi.
 
+### Viewer
+
+- **Quick taps on the arrow keys no longer hide the keyboard.** On an iPhone or iPad, tapping a key above the keyboard twice in a row (↑↑ through a terminal's history) or between two keys closed it.
+- **A Bluetooth keyboard's arrow keys on Android, again.** With a keyboard that also reports itself as a joystick, Chrome kept the arrows for game controllers as soon as Glass looked for one. Glass now looks only when the computer can use a controller, so never on a Mac.
+- **Up, Down, Enter and Space reach the computer after a click on the toolbar.** The button you clicked kept them, even once you clicked back on the screen.
+
 ## 0.24.2
 
 December 19, 2026

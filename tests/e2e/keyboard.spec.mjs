@@ -146,3 +146,47 @@ test('a Glass shortcut is rebound from the … menu', async ({ page }) => {
     await host.stop();
   }
 });
+
+const it = test.extend({
+  host: async ({}, use) => {
+    const host = await new Host().start();
+    await use(host);
+    await host.stop();
+  },
+});
+
+test.describe('a focused toolbar button', () => {
+  const KEYS = ['ArrowLeft', 'ArrowUp', 'ArrowDown', 'Enter', 'Space'];
+  const CODES = [0x7b, 0x7e, 0x7d, 0x24, 0x31];
+  const press = async (page, host) => {
+    await host.clearInput();
+    for (const key of [...KEYS, 'KeyA']) await page.keyboard.press(key);
+    await expect.poll(async () => (await host.input('keydown')).events.map((e) => e.keycode)).toContain(0);
+    return (await host.input('keydown')).events.map((e) => e.keycode).filter((k) => k !== 0);
+  };
+
+  it('clicked, leaves every key to the computer', async ({ page, host }) => {
+    await page.goto(host.url());
+    await expectVideo(page);
+    const audio = page.locator('#btn-audio');
+    await audio.click();
+    await expect(audio).toBeFocused();
+    const state = await audio.getAttribute('class');
+    expect(await press(page, host)).toEqual(CODES);
+    expect(await press(page, host)).toEqual(CODES);
+    expect(await audio.getAttribute('class'), 'Enter and Space did not press it').toBe(state);
+  });
+
+  it('reached with the keyboard, keeps the keys that work it until the screen is clicked', async ({ page, host }) => {
+    await page.goto(host.url());
+    await expectVideo(page);
+    await page.keyboard.press('Shift');
+    await page.evaluate(() => document.getElementById('btn-draw').focus());
+    await host.clearInput();
+    for (const key of ['ArrowUp', 'ArrowDown', 'KeyA']) await page.keyboard.press(key);
+    await expect.poll(async () => (await host.input('keydown')).events.map((e) => e.keycode)).toEqual([0]);
+    const box = await page.locator('#screens > [data-stream]').first().boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.8);
+    expect(await press(page, host)).toEqual(CODES);
+  });
+});
