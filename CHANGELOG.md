@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Viewer
+
+- **A Bluetooth keyboard's arrow keys on Android, again.** With a keyboard that also reports itself as a joystick, Chrome kept the arrows for game controllers as soon as Glass looked for one. Glass now looks only when the computer can use a controller, so never on a Mac.
+
 ## 0.24.2
 
 December 19, 2026
