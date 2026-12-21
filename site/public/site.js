@@ -8,6 +8,7 @@ optional('/app/vendor/ui-sdk/web.js');
 
 for (const block of document.querySelectorAll('.command')) {
   const button = block.querySelector('.copy');
+  if (!button) continue;
   // The button's own click, not <ui-button>'s action: that only fires once the component has loaded.
   button.addEventListener('click', async () => {
     try {
