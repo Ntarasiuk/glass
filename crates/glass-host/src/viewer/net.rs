@@ -551,6 +551,8 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
     let mut input = conn.open_uni().await?;
     input.write_all(&[crate::control::STREAM_INPUT]).await?;
     // Files, clipboard images and lossless pictures come on streams of their own.
+    // (Those of a session before this one went by that host's clock.)
+    *viewer.lossless.lock().unwrap() = Default::default();
     let incoming = Abort(tokio::spawn(accept_streams(conn.clone(), viewer.clone())));
 
     let clock = Instant::now();
@@ -819,6 +821,9 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             _ = pinger.tick() => {
                 step("tick");
                 ping(&conn);
+                if viewer.lossless_reset.swap(false, Ordering::Relaxed) {
+                    write_json(&mut send, &json!({ "t": "losslessReset" })).await?;
+                }
                 viewer.live.lock().unwrap().dropped = pipes.iter().map(|p| p.asm.dropped).sum();
                 viewer.tick_stats();
             }
@@ -839,10 +844,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             for f in frames {
                 // A picture that really changed takes sharp-text pictures off.
                 if !f.refresh {
-                    let mut ll = viewer.lossless.lock().unwrap();
-                    if ll.iter().any(|l| l.stream == s && l.capture_us < f.capture_us) {
-                        ll.retain(|l| l.stream != s || l.capture_us >= f.capture_us);
-                    }
+                    viewer.lossless.lock().unwrap().changed(s, f.capture_us);
                 }
                 let ok = decode(&mut pipe.decoder, s, &f, &conn, viewer, &sync, clock);
                 if !ok {
@@ -928,26 +930,9 @@ async fn accept_streams(conn: Conn, viewer: Arc<Viewer>) {
                             capture_us: header["capture_us"].as_u64().unwrap_or(0),
                             png: Arc::new(png),
                         };
-                        let mut ll = viewer.lossless.lock().unwrap();
-                        // Parts stack on top; one that covers an earlier part (a whole picture
-                        // covers them all) replaces it, so a refresh sent in strips doesn't
-                        // push out parts still showing.
-                        let whole = l.x == 0 && l.y == 0 && l.w == l.fw && l.h == l.fh;
-                        ll.retain(|o| {
-                            o.stream != l.stream
-                                || !(whole
-                                    || (o.fw == l.fw
-                                        && o.fh == l.fh
-                                        && o.x >= l.x
-                                        && o.y >= l.y
-                                        && o.x + o.w <= l.x + l.w
-                                        && o.y + o.h <= l.y + l.h))
-                        });
-                        ll.push(l);
-                        if ll.len() > 32 {
-                            ll.remove(0);
+                        if l.stream < MAX_STREAMS && viewer.lossless.lock().unwrap().add(l, n("parts") as usize) == super::sharp::Added::Reset {
+                            viewer.lossless_reset.store(true, Ordering::Relaxed);
                         }
-                        drop(ll);
                         viewer.wake();
                         Ok(())
                     }

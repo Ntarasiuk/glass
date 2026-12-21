@@ -6,6 +6,8 @@
 // requestVideoFrameCallback reads it per frame; frames that go by unseen don't matter, as
 // any later one carries the count too.
 
+import { closeAll } from './lossless-parts.js';
+
 /** This browser can read a <video>'s frames as they're shown. */
 export const supported = typeof HTMLVideoElement !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 
@@ -80,15 +82,16 @@ export class LosslessOverlay {
     if (this.held !== undefined && changedSince(ts, this.held)) this.hide();
   }
 
-  /** A lossless picture (header `h`, see crate::lossless::Header). False if it can't be used. */
-  onLossless(h, bitmap) {
+  /** A lossless refresh, all its parts (headers `h`: crate::lossless::Header). False if it can't be used. */
+  onLossless(parts) {
+    const { h } = parts[0];
     if (this.unsupported) {
-      bitmap.close();
+      closeAll(parts);
       return true; // nothing to show it with; asking again wouldn't help
     }
     const base = this.base && this.canvas.width === h.fw && this.canvas.height === h.fh;
     if (!usable(h, this.shown, base)) {
-      bitmap.close();
+      closeAll(parts);
       return false;
     }
     if (!base) {
@@ -97,8 +100,8 @@ export class LosslessOverlay {
       this.base = true;
     }
     this.ctx ??= this.canvas.getContext('2d', { alpha: false, colorSpace: this.colorSpace });
-    this.ctx.drawImage(bitmap, h.x, h.y);
-    bitmap.close();
+    for (const { h, bitmap } of parts) this.ctx.drawImage(bitmap, h.x, h.y);
+    closeAll(parts);
     const was = this.held !== undefined;
     this.held = h.rtp;
     if (!was) {

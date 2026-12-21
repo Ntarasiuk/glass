@@ -6,6 +6,7 @@ import {
 } from './proto.js';
 import { VideoStream, probeCodecs, probeDecoders, setDecoderStep } from './video-stream.js';
 import { RtcTransport } from './rtc-transport.js';
+import { LosslessParts } from './lossless-parts.js';
 import { BenchProbe } from './bench.js';
 
 const PING_INTERVAL_MS = 500;
@@ -31,6 +32,7 @@ self.addEventListener('unhandledrejection', (e) =>
 
 const STREAM_INPUT = 0x49; // 'I'
 const STREAM_FILE = 0x46; // 'F'
+const losslessParts = new LosslessParts();
 const STREAM_LOSSLESS = 0x50; // 'P': a lossless picture (sharp text)
 const STREAM_CLIPBOARD = 0x43; // 'C': a clipboard with an image, either way
 const encoder = new TextEncoder();
@@ -285,6 +287,7 @@ function resetSession() {
   transport = datagramWriter = inputWriter = controlWriter = undefined;
   // Their decoders too: what's still queued in one is the old session's picture.
   for (const s of streams) s?.release();
+  losslessParts.clear();
   clockSamples.length = 0;
   clockSynced = false;
   clearStats();
@@ -613,24 +616,30 @@ async function receiveLossless(r) {
   for await (const chunk of r.rest()) chunks.push(chunk);
   const stream = streams[h.stream];
   // Video as RTP (named by `rtp`): shown over the <video> by main.js, not on a canvas here.
-  if (h.rtp !== undefined) {
-    const bitmap = await createImageBitmap(new Blob(chunks, { type: 'image/png' }));
-    self.postMessage({ type: 'lossless', h, bitmap }, [bitmap]);
+  const rtp = h.rtp !== undefined;
+  if (!rtp && !stream) return;
+  const from = transport;
+  const bitmap = await createImageBitmap(new Blob(chunks, { type: 'image/png' }));
+  if (from !== transport) return bitmap.close();
+  const parts = losslessParts.add(h, bitmap);
+  if (!parts) return;
+  if (rtp) {
+    self.postMessage({ type: 'lossless', parts }, parts.map((p) => p.bitmap));
     return;
   }
-  if (!stream) return;
-  const bitmap = await createImageBitmap(new Blob(chunks, { type: 'image/png' }));
-  if (!stream.onLossless(h, bitmap)) {
+  if (!stream.onLossless(parts)) {
     sendControl({ t: 'losslessReset' });
     return;
   }
   stats.lossless++;
-  // One pixel of what's now on screen, so tests can check it's exact.
-  const cx = h.x + (h.w >> 1);
-  const cy = h.y + (h.h >> 1);
-  const scale = stream.ctx.canvas.width / h.fw;
-  const [red, green, blue] = stream.ctx.getImageData(Math.floor(cx * scale), Math.floor(cy * scale), 1, 1).data;
-  log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, pixel: [cx, cy, red, green, blue] });
+  for (const { h } of parts) {
+    // One pixel of what's now on screen, so tests can check it's exact.
+    const cx = h.x + (h.w >> 1);
+    const cy = h.y + (h.h >> 1);
+    const scale = stream.ctx.canvas.width / h.fw;
+    const [red, green, blue] = stream.ctx.getImageData(Math.floor(cx * scale), Math.floor(cy * scale), 1, 1).data;
+    log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, pixel: [cx, cy, red, green, blue] });
+  }
 }
 
 async function receiveFile(r) {

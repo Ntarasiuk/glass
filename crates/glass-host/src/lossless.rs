@@ -57,6 +57,10 @@ pub struct Header {
     /// RTP viewers: the RTP timestamp of the newest change sent before this picture.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rtp: Option<u32>,
+    /// How many parts this refresh came in (left out for one): viewers show them together, so
+    /// none is seen next to what was there before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parts: Option<usize>,
 }
 
 /// The smallest rectangle covering every pixel that differs, `None` when they're the same.
@@ -471,6 +475,7 @@ pub async fn run(
                     fh: frame.height,
                     capture_us: frame.capture_us,
                     rtp,
+                    parts: (parts.len() > 1).then_some(parts.len()),
                 };
                 if let Err(e) = send(&conn, &stream_bytes(&header, png)).await {
                     failed = Some(e);
@@ -734,7 +739,7 @@ mod tests {
 
     #[test]
     fn stream_layout() {
-        let h = Header { stream: 1, x: 0, y: 0, w: 2, h: 2, fw: 2, fh: 2, capture_us: 5, rtp: None };
+        let h = Header { stream: 1, x: 0, y: 0, w: 2, h: 2, fw: 2, fh: 2, capture_us: 5, rtp: None, parts: None };
         let bytes = stream_bytes(&h, b"PNG");
         assert_eq!(bytes[0], STREAM_LOSSLESS);
         let len = u32::from_le_bytes(bytes[1..5].try_into().unwrap()) as usize;

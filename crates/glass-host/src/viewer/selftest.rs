@@ -269,7 +269,7 @@ pub async fn run(base: &str, token: String) -> Result<()> {
     // ---- Sharp text: a still screen comes as lossless pictures ----
     let _ = agent().post(format!("{base}/test/pause?on=true")).send_empty();
     session.control(json!({ "t": "sharp", "on": true }));
-    let ok = until(15, || !session.viewer.lossless().is_empty()).await;
+    let ok = until(15, || session.viewer.lossless().iter().any(|l| l.1)).await;
     let mode = message(&session, &mut seen, 1, |m| m["t"] == "sharp").await.map(|m| m["mode"].to_string()).unwrap_or_default();
     results.push(("sharp text, lossless pictures", ok, format!("mode {mode}, {} pictures", session.viewer.lossless().len())));
     session.control(json!({ "t": "sharp", "on": false }));
