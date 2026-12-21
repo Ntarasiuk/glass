@@ -4,14 +4,24 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ## Unreleased
 
-### Setup
+### Mac
 
-- **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
-- **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
+- **The Glass app runs natively on Apple silicon.** macOS took it for an Intel app and ran all of it under Rosetta, the viewer included. The next update fixes the installed app.
+- **Typing over a slow link is quicker to show.** While the picture was sharpening after a change, the next change could wait up to one frame for it: 33 ms at 30 fps, 67 ms at 15.
+- **Less work while nobody listens.** The computer's sound is only processed while a viewer has it on, and Glass no longer runs `pmset` every five seconds when Stay awake with the lid closed is off.
 
 ### Linux
 
 - **Runs without systemd.** On MX Linux with SysVinit, Void, Artix and the like, `glass setup` stopped at the background service. Glass now starts with your desktop there, and starts again if it fails. Run `glass setup` in the desktop session.
+
+### Every computer
+
+- **A lost packet no longer stalls sound and the other displays while the computer restarts a capture** (a resize, another display, Sharp text).
+
+### Setup
+
+- **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
+- **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
 
 ## 0.24.3
 

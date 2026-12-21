@@ -642,7 +642,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                             let now = std::time::Instant::now();
                             if last_keyframe_request[slot].is_none_or(|t| now.duration_since(t) >= KEYFRAME_REQUEST_SPACING) {
                                 last_keyframe_request[slot] = Some(now);
-                                shared.video.request_keyframe(stream);
+                                request_keyframe_soon(stream);
                             }
                         }
                         Some(&KIND_NACK) if authed.load(Ordering::Relaxed) => {
@@ -3757,6 +3757,52 @@ pub fn set_remote_cap(viewer: u64, bps: Option<u32>) {
     apply_bitrate_soon();
 }
 
+/// Asks for a keyframe (`None`: on every stream) off the caller's thread, for the same reason
+/// as [`apply_bitrate_soon`]: the streams' lock is held for as long as a capture restart takes,
+/// and a viewer that lost a packet meanwhile must still get its sound, pongs and other displays.
+pub fn request_keyframe_soon(stream: Option<u8>) {
+    static ASKED: KeyframeAsks = KeyframeAsks::new();
+    static WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<()>> = std::sync::OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let _ = std::thread::Builder::new().name("glass-keyframe".into()).spawn(move || {
+            while rx.recv().is_ok() {
+                for stream in ASKED.take() {
+                    if let Some(shared) = SHARED.get() {
+                        shared.video.request_keyframe(stream);
+                    }
+                }
+            }
+        });
+        tx
+    });
+    ASKED.add(stream);
+    let _ = worker.send(());
+}
+
+/// Streams waiting for a keyframe, one bit each; however many ask, each is asked for once.
+struct KeyframeAsks(std::sync::atomic::AtomicU32);
+
+impl KeyframeAsks {
+    const ALL: u32 = 1 << 31;
+
+    const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU32::new(0))
+    }
+
+    fn add(&self, stream: Option<u8>) {
+        let bit = stream.map_or(Self::ALL, |s| 1 << s.min(30));
+        self.0.fetch_or(bit, Ordering::AcqRel);
+    }
+
+    fn take(&self) -> Vec<Option<u8>> {
+        match self.0.swap(0, Ordering::AcqRel) {
+            asked if asked & Self::ALL != 0 => vec![None],
+            asked => (0..31).filter(|s| asked & (1 << s) != 0).map(Some).collect(),
+        }
+    }
+}
+
 /// Applies the bitrate off the caller's thread: changing it takes the streams' lock (held for
 /// as long as a capture restart takes) and calls into the encoders, and the callers are the
 /// tasks that send video and answer the viewer's pings, which mustn't wait on that. One thread,
@@ -3923,6 +3969,21 @@ mod tests {
     fn identity() -> Identity {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Identity::self_signed(["localhost"]).unwrap()
+    }
+
+    #[test]
+    fn keyframes_asked_for_meanwhile_are_asked_for_once() {
+        let asks = KeyframeAsks::new();
+        for s in [1, 0, 1, 1] {
+            asks.add(Some(s));
+        }
+        assert_eq!(asks.take(), [Some(0), Some(1)]);
+        assert_eq!(asks.take(), []);
+        asks.add(Some(2));
+        asks.add(None);
+        assert_eq!(asks.take(), [None], "every stream covers one of them");
+        asks.add(Some(200));
+        assert_eq!(asks.take().len(), 1, "a number no stream has is harmless");
     }
 
     #[test]

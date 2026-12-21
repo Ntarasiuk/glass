@@ -3,7 +3,6 @@
 //! end it. Runs the app's main thread; the host itself runs on a background tokio runtime.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
@@ -63,9 +62,8 @@ define_class!(
 
         #[unsafe(method(updateGlass:))]
         fn update_glass(&self, _sender: Option<&AnyObject>) {
-            match crate::update::start_self_update() {
-                Ok(()) => UPDATING.store(true, Ordering::Relaxed),
-                Err(e) => tracing::warn!("update from the menu bar: {e:#}"),
+            if let Err(e) = crate::update::start_self_update() {
+                tracing::warn!("update from the menu bar: {e:#}");
             }
             refresh_now();
         }
@@ -166,9 +164,6 @@ struct Ui {
     target: Retained<MenuTarget>,
 }
 
-/// Set once a self-update has started; the service restart ends this process.
-static UPDATING: AtomicBool = AtomicBool::new(false);
-
 /// What the menu shows besides the viewers.
 #[derive(Clone, PartialEq)]
 struct State {
@@ -186,7 +181,7 @@ impl State {
             screen_recording: status.as_ref().is_none_or(|s| s.screen_recording),
             accessibility: status.as_ref().is_none_or(|s| s.accessibility),
             update: crate::update::available(),
-            updating: UPDATING.load(Ordering::Relaxed),
+            updating: crate::update::installing(),
         }
     }
 
