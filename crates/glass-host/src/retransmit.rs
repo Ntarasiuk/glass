@@ -47,7 +47,7 @@ impl SentFrames {
         self.remember_at(stream, id, dgrams, Instant::now());
     }
 
-    fn remember_at(&mut self, stream: u8, id: u32, dgrams: Vec<Vec<u8>>, at: Instant) {
+    pub(crate) fn remember_at(&mut self, stream: u8, id: u32, dgrams: Vec<Vec<u8>>, at: Instant) {
         let bytes = dgrams.iter().map(Vec::len).sum();
         let resent = vec![None; dgrams.len()];
         self.frames.push_back(Sent { stream: stream as usize, id, dgrams, bytes, at, resent });
@@ -68,7 +68,7 @@ impl SentFrames {
         self.again_at(stream, id, fragments, Instant::now())
     }
 
-    fn again_at(&mut self, stream: u8, id: u32, fragments: &[u16], now: Instant) -> Option<Vec<Vec<u8>>> {
+    pub(crate) fn again_at(&mut self, stream: u8, id: u32, fragments: &[u16], now: Instant) -> Option<Vec<Vec<u8>>> {
         if stream as usize >= MAX_STREAMS {
             return None;
         }

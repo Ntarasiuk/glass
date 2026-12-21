@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
-use glass_proto::{FLAG_HEVC, FLAG_KEYFRAME, FLAG_REFRESH, VIDEO_HEADER_LEN, VideoHeader, fletcher16};
+use glass_proto::{FLAG_HEVC, FLAG_KEYFRAME, FLAG_REFRESH, PARITY_HEADER_LEN, VIDEO_HEADER_LEN, VideoHeader, fletcher16};
 
 const KEYFRAME_RETRY: Duration = Duration::from_millis(250);
 /// Doubles until a keyframe arrives: each request adds another large frame to a full queue.
@@ -62,6 +62,14 @@ struct Partial {
     last_at: Instant,
     max_idx: usize,
     nacked_at: Option<Instant>,
+    parity: Option<Parity>,
+}
+
+/// A frame's parity so far: each group's (every `groups`-th fragment) payloads XORed.
+struct Parity {
+    groups: usize,
+    last_len: usize,
+    by_group: HashMap<usize, Vec<u8>>,
 }
 
 pub struct Assembler {
@@ -85,6 +93,8 @@ pub struct Assembler {
     actions: Vec<Action>,
     frames: Vec<Frame>,
     pub dropped: u64,
+    /// Lost fragments rebuilt from parity.
+    pub rebuilt: u64,
 }
 
 impl Assembler {
@@ -106,6 +116,7 @@ impl Assembler {
             actions: Vec::new(),
             frames: Vec::new(),
             dropped: 0,
+            rebuilt: 0,
         }
     }
 
@@ -122,9 +133,42 @@ impl Assembler {
     }
 
     pub fn on_fragment(&mut self, h: &VideoHeader, datagram: &[u8], now: Instant) {
+        let (id, idx) = (h.frame_id, h.frag_idx as usize);
+        let Some(frame) = self.frame_for(h, now) else { return };
+        frame.max_idx = frame.max_idx.max(idx);
+        let group = frame.parity.as_ref().map(|p| idx % p.groups);
+        if self.store(id, idx, datagram.get(VIDEO_HEADER_LEN..).unwrap_or_default().to_vec(), now) {
+            return;
+        }
+        if let Some(group) = group {
+            self.rebuild(id, group, now);
+        }
+    }
+
+    /// Parity for one group of a frame's fragments (glass_proto::parity): with all but one
+    /// of them here, the missing one is rebuilt now instead of asked for.
+    pub fn on_parity(&mut self, datagram: &[u8], now: Instant) {
+        let Some((h, groups, last_len)) = glass_proto::read_parity(datagram) else { return };
+        let (id, group, groups) = (h.frame_id, h.frag_idx as usize, groups as usize);
+        if group >= groups {
+            return;
+        }
+        let Some(frame) = self.frame_for(&h, now) else { return };
+        // It follows the frame's fragments: any still missing didn't just fall behind.
+        frame.max_idx = frame.parts.len();
+        let parity = frame.parity.get_or_insert_with(|| Parity { groups, last_len: last_len as usize, by_group: HashMap::new() });
+        parity.by_group.insert(group, datagram[PARITY_HEADER_LEN..].to_vec());
+        self.rebuild(id, group, now);
+    }
+
+    /// The frame a datagram belongs to (made if it's the first of it); none if it's done with.
+    fn frame_for(&mut self, h: &VideoHeader, now: Instant) -> Option<&mut Partial> {
         let id = h.frame_id;
         if self.repair && (self.ready.contains_key(&id) || self.floor.is_some_and(|f| id <= f) || self.last_decoded.is_some_and(|l| id <= l)) {
-            return;
+            return None;
+        }
+        if self.newest.is_none_or(|n| id > n) {
+            self.newest = Some(id);
         }
         let count = (h.frag_count as usize).max(1);
         let frame = self.pending.entry(id).or_insert_with(|| Partial {
@@ -139,29 +183,46 @@ impl Assembler {
             last_at: now,
             max_idx: 0,
             nacked_at: None,
+            parity: None,
         });
-        if self.newest.is_none_or(|n| id > n) {
-            self.newest = Some(id);
-        }
-        let idx = h.frag_idx as usize;
         frame.last_at = now;
-        frame.max_idx = frame.max_idx.max(idx);
-        let Some(slot) = frame.parts.get_mut(idx) else { return };
+        Some(frame)
+    }
+
+    /// Rebuilds the one fragment `group` lacks, if it lacks exactly one and has its parity.
+    fn rebuild(&mut self, id: u32, group: usize, now: Instant) {
+        let Some(frame) = self.pending.get(&id) else { return };
+        let Some(parity) = &frame.parity else { return };
+        let Some(xor) = parity.by_group.get(&group) else { return };
+        let members = || (group..frame.parts.len()).step_by(parity.groups.max(1));
+        let mut missing = members().filter(|&i| frame.parts[i].is_none());
+        let (Some(lost), None) = (missing.next(), missing.next()) else { return };
+        let have = members().filter_map(|i| frame.parts[i].as_deref());
+        let payload = glass_proto::rebuild(xor, have, lost, frame.parts.len(), parity.last_len);
+        self.rebuilt += 1;
+        self.store(id, lost, payload, now);
+    }
+
+    /// Keeps one fragment's payload. True if it was a duplicate (or of no frame here).
+    fn store(&mut self, id: u32, idx: usize, payload: Vec<u8>, now: Instant) -> bool {
+        let Some(frame) = self.pending.get_mut(&id) else { return true };
+        let Some(slot) = frame.parts.get_mut(idx) else { return true };
         if slot.is_some() {
-            return;
+            return true;
         }
-        *slot = Some(datagram.get(VIDEO_HEADER_LEN..).unwrap_or_default().to_vec());
+        *slot = Some(payload);
         frame.received += 1;
         if frame.received != frame.parts.len() {
-            return;
+            return false;
         }
         let frame = self.pending.remove(&id).unwrap();
         if !self.repair {
             self.on_frame(id, frame, now);
-            return;
+            return false;
         }
         self.ready.insert(id, frame);
         self.advance(now);
+        false
     }
 
     /// Decodes what's complete, in order. A complete keyframe restarts the chain.
@@ -355,6 +416,145 @@ mod tests {
         let data: Vec<u8> = (0..len).map(|i| (i as u32 ^ id) as u8).collect();
         let d = fragment_with_flags(&data, 0, id, if key { FLAG_KEYFRAME } else { 0 }, id as u64, 1200);
         (data, d)
+    }
+
+    /// Not a check: what a lossy link costs, with and without parity, on a link made up
+    /// here (one-way delay, random loss host to viewer, the host's real resend rules and
+    /// this viewer's real repair). `cargo test -p glass-host loss_on_a_made_up_link --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn loss_on_a_made_up_link() {
+        use crate::retransmit::SentFrames;
+        const RTT_MS: u64 = 40;
+        const TICK_MS: u64 = 20;
+        const SECS: u64 = 600;
+        // (name, frames a second, bytes a frame)
+        let workloads = [("typing", 5u64, 600usize), ("small moves", 30, 2500), ("scrolling", 30, 9000)];
+        println!("workload     loss  parity  frames   late>50ms  p50   p99    worst  asked  keyframes  bytes");
+        for (name, fps, size) in workloads {
+            for loss in [0.01f64, 0.03] {
+                for fec in [false, true] {
+                    let t0 = Instant::now();
+                    let at = |ms: u64| t0 + Duration::from_millis(ms);
+                    let mut rng = 0x9e37_79b9_7f4a_7c15u64;
+                    let mut lost = move || {
+                        rng ^= rng << 13;
+                        rng ^= rng >> 7;
+                        rng ^= rng << 17;
+                        (rng >> 11) as f64 / (1u64 << 53) as f64 <= loss
+                    };
+                    let mut a = Assembler::new(t0);
+                    a.repair = true;
+                    let mut sent = SentFrames::default();
+                    // (due ms, datagram) to the viewer, and (due ms, id, fragments) to the host.
+                    let mut down: Vec<(u64, Vec<u8>)> = Vec::new();
+                    let mut up: Vec<(u64, u32, Vec<u16>)> = Vec::new();
+                    let mut sent_at: HashMap<u32, u64> = HashMap::new();
+                    let (mut next_id, mut want_key, mut lossy_until) = (0u32, true, 0u64);
+                    let (mut delays, mut asked, mut keyframes, mut bytes) = (Vec::new(), 0u64, 0u64, 0u64);
+                    for ms in 0..SECS * 1000 {
+                        let now = at(ms);
+                        if ms % (1000 / fps) == 0 {
+                            let key = std::mem::take(&mut want_key);
+                            keyframes += key as u64;
+                            let data = vec![next_id as u8; if key { 30_000 } else { size }];
+                            let max = if fec { 1196 } else { 1200 };
+                            let d = fragment_with_flags(&data, 0, next_id, if key { FLAG_KEYFRAME } else { 0 }, ms, max);
+                            let mut all = d.clone();
+                            if fec && (d.len() <= 2 || ms < lossy_until) {
+                                all.extend(glass_proto::parity(&d));
+                            }
+                            for dg in all {
+                                bytes += dg.len() as u64;
+                                if !lost() {
+                                    down.push((ms + RTT_MS / 2, dg));
+                                }
+                            }
+                            sent.remember_at(0, next_id, d, now);
+                            sent_at.insert(next_id, ms);
+                            next_id += 1;
+                        }
+                        for (_, id, fragments) in up.extract_if(.., |u| u.0 <= ms).collect::<Vec<_>>() {
+                            lossy_until = ms + 30_000;
+                            for dg in sent.again_at(0, id, &fragments, now).unwrap_or_default() {
+                                bytes += dg.len() as u64;
+                                if !lost() {
+                                    down.push((ms + RTT_MS / 2, dg));
+                                }
+                            }
+                        }
+                        for (_, dg) in down.extract_if(.., |d| d.0 <= ms).collect::<Vec<_>>() {
+                            if dg[0] == glass_proto::KIND_PARITY {
+                                a.on_parity(&dg, now);
+                            } else {
+                                a.on_fragment(&VideoHeader::read(&dg).unwrap(), &dg, now);
+                            }
+                        }
+                        if ms % TICK_MS == 0 {
+                            a.repair_tick(Duration::from_millis(RTT_MS), now);
+                        }
+                        let (actions, frames) = a.take();
+                        for action in actions {
+                            match action {
+                                Action::Nack(id, fragments) => {
+                                    asked += 1;
+                                    up.push((ms + RTT_MS / 2, id, fragments));
+                                }
+                                Action::Keyframe => want_key = true,
+                                _ => {}
+                            }
+                        }
+                        for f in frames {
+                            delays.push(ms - sent_at[&f.id] - RTT_MS / 2);
+                        }
+                    }
+                    delays.sort_unstable();
+                    let q = |p: f64| delays[((delays.len() as f64 * p) as usize).min(delays.len() - 1)];
+                    let late = delays.iter().filter(|d| **d > 50).count();
+                    println!(
+                        "{name:<12} {:>3.0}%  {:<6}  {:>6}  {:>5} ({:>4.2}%)  {:>3}  {:>4}  {:>5}  {:>5}  {:>9}  {:>5.1} MB",
+                        loss * 100.0,
+                        if fec { "yes" } else { "no" },
+                        next_id,
+                        late,
+                        late as f64 * 100.0 / next_id as f64,
+                        q(0.5),
+                        q(0.99),
+                        delays.last().unwrap(),
+                        asked,
+                        keyframes,
+                        bytes as f64 / 1e6
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn parity_rebuilds_a_lost_fragment_without_asking() {
+        let t0 = Instant::now();
+        let mut a = Assembler::new(t0);
+        a.repair = true;
+        let (key, kd) = frame(1, true, 3000);
+        feed(&mut a, &kd, t0);
+        // A frame of one fragment, lost whole: its parity is all that arrives.
+        let (small, sd) = frame(2, false, 300);
+        a.on_parity(&glass_proto::parity(&sd)[0], t0);
+        // A larger one that loses a fragment from the middle, and its parity comes last.
+        let (large, ld) = frame(3, false, 40_000);
+        for (i, d) in ld.iter().enumerate() {
+            if i != 5 {
+                a.on_fragment(&VideoHeader::read(d).unwrap(), d, t0);
+            }
+        }
+        for p in glass_proto::parity(&ld) {
+            a.on_parity(&p, t0);
+        }
+        let (actions, frames) = a.take();
+        assert!(!actions.iter().any(|x| matches!(x, Action::Nack(..) | Action::Keyframe)), "nothing asked for");
+        assert_eq!(frames.iter().map(|f| f.data.clone()).collect::<Vec<_>>(), vec![key, small, large]);
+        assert_eq!(a.rebuilt, 2);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // so none of the video path touches the main thread.
 
 import {
-  AUDIO_HEADER_LEN, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_KEYFRAME_REQUEST, KIND_PONG, KIND_VIDEO, micPacket, ping, readAudioHeader, readPong, readVideoHeader, KIND_CURSOR, readCursor, frameAck, KIND_NACK, nack,
+  AUDIO_HEADER_LEN, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_KEYFRAME_REQUEST, KIND_PONG, KIND_VIDEO, micPacket, ping, readAudioHeader, readPong, readVideoHeader, KIND_CURSOR, readCursor, frameAck, KIND_NACK, nack, KIND_PARITY, PARITY_HEADER_LEN,
 } from './proto.js';
 import { VideoStream, probeCodecs, probeDecoders, setDecoderStep } from './video-stream.js';
 import { RtcTransport } from './rtc-transport.js';
@@ -133,6 +133,7 @@ self.onmessage = async ({ data }) => {
     // without AudioDecoder (Safari < 26) the host keeps sending PCM.
     if (await decodesOpus()) codecs.push('opus');
     codecs.push('nack'); // Asks for lost fragments again instead of whole new keyframes.
+    codecs.push('fec'); // Rebuilds a lost fragment from the frame's parity, without asking.
     // Lossless pictures (sharp text) over RTP video, drawn by main.js (rtp-lossless.js).
     if (data.rtpLossless) codecs.push('rtp-lossless');
     setInterval(() => datagramWriter?.write(ping(performance.now())).catch(() => {}), PING_INTERVAL_MS);
@@ -382,6 +383,10 @@ async function connect() {
     if (kind === KIND_VIDEO) {
       const h = readVideoHeader(view);
       videoStream(h.stream).onFragment(h, value);
+    }
+    else if (kind === KIND_PARITY && value.byteLength >= PARITY_HEADER_LEN) {
+      const h = readVideoHeader(view);
+      videoStream(h.stream).onParity(h, view.getUint16(20, true), view.getUint16(22, true), value);
     }
     else if (kind === KIND_AUDIO) onAudio(view, value);
     else if (kind === KIND_AUDIO_OPUS) onOpus(view, value);
@@ -843,6 +848,7 @@ function reportStats() {
     self.postMessage({
       type: 'bench', ...bench.flush(), fps: stats.frames, mbps: (stats.bytes * 8) / 1e6, dropped: stats.dropped,
       glassLatency: stats.latencySamples ? stats.latencySum / stats.latencySamples : null, rtt: rttMs,
+      rebuilt: streams[0]?.counts.rebuilt ?? 0, nacks: streams[0]?.counts.nacks ?? 0,
     });
   }
   audioPackets = 0;
