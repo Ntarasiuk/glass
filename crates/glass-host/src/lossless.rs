@@ -61,6 +61,7 @@ pub struct Header {
 
 /// The smallest rectangle covering every pixel that differs, `None` when they're the same.
 /// A different size (or nothing before) means the whole picture.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn dirty_rect(prev: Option<&RawFrame>, cur: &RawFrame) -> Option<Rect> {
     let whole = Some([0, 0, cur.width, cur.height]);
     let Some(prev) = prev else { return whole };
@@ -94,17 +95,174 @@ pub fn dirty_rect(prev: Option<&RawFrame>, cur: &RawFrame) -> Option<Rect> {
 
 /// Same picture (colour bytes only)?
 pub fn same(a: &RawFrame, b: &RawFrame) -> bool {
-    a.width == b.width && a.height == b.height && dirty_rect(Some(a), b).is_none()
+    if a.width != b.width || a.height != b.height {
+        return false;
+    }
+    // Whole rows first (memcmp); only a row that differs is looked at colour by colour.
+    let row = a.width * 4;
+    a.bgra.chunks_exact(row).zip(b.bgra.chunks_exact(row)).all(|(x, y)| {
+        x == y || x.chunks_exact(4).zip(y.chunks_exact(4)).all(|(p, q)| p[..3] == q[..3])
+    })
+}
+
+/// Side of the tiles changes are found in before they're tightened to the pixel.
+const TILE: usize = 32;
+/// At most this many rectangles per refresh; more are merged (least added area first).
+pub const MAX_RECTS: usize = 8;
+
+/// The parts of `cur` that differ from `prev` (colour bytes only), as up to [`MAX_RECTS`]
+/// rectangles, each as tight as the pixels that changed in it; empty when nothing did.
+/// One bounding box would cover everything between two changes far apart (a caret and a
+/// clock): most of the screen, sent again for a few pixels.
+pub fn dirty_rects(prev: Option<&RawFrame>, cur: &RawFrame) -> Vec<Rect> {
+    let (w, h) = (cur.width, cur.height);
+    let Some(prev) = prev.filter(|p| p.width == w && p.height == h) else {
+        return vec![[0, 0, w, h]];
+    };
+    let row = w * 4;
+    let (cols, rows) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut tiles = vec![false; cols * rows];
+    for y in 0..h {
+        let (a, b) = (&prev.bgra[y * row..][..row], &cur.bgra[y * row..][..row]);
+        if a == b {
+            continue;
+        }
+        let ty = y / TILE;
+        for tx in 0..cols {
+            if tiles[ty * cols + tx] {
+                continue;
+            }
+            let (s, e) = (tx * TILE * 4, ((tx + 1) * TILE * 4).min(row));
+            if a[s..e] != b[s..e] && a[s..e].chunks_exact(4).zip(b[s..e].chunks_exact(4)).any(|(p, q)| p[..3] != q[..3]) {
+                tiles[ty * cols + tx] = true;
+            }
+        }
+    }
+    // Runs of changed tiles in each tile row, then runs with the same columns stacked.
+    let mut rects: Vec<[usize; 4]> = Vec::new(); // tile units: x0, y0, x1, y1
+    for ty in 0..rows {
+        let mut tx = 0;
+        while tx < cols {
+            if !tiles[ty * cols + tx] {
+                tx += 1;
+                continue;
+            }
+            let x0 = tx;
+            while tx < cols && tiles[ty * cols + tx] {
+                tx += 1;
+            }
+            match rects.iter_mut().find(|r| r[0] == x0 && r[2] == tx && r[3] == ty) {
+                Some(r) => r[3] = ty + 1,
+                None => rects.push([x0, ty, tx, ty + 1]),
+            }
+        }
+    }
+    while rects.len() > MAX_RECTS {
+        let area = |r: &[usize; 4]| (r[2] - r[0]) * (r[3] - r[1]);
+        let union = |a: &[usize; 4], b: &[usize; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+        let mut best = (usize::MAX, 0, 1);
+        for i in 0..rects.len() {
+            for j in i + 1..rects.len() {
+                let added = area(&union(&rects[i], &rects[j])).saturating_sub(area(&rects[i]) + area(&rects[j]));
+                if added < best.0 {
+                    best = (added, i, j);
+                }
+            }
+        }
+        let b = rects.swap_remove(best.2);
+        rects[best.1] = union(&rects[best.1], &b);
+    }
+    // Merging can make rectangles overlap; that only sends some pixels twice.
+    rects
+        .into_iter()
+        .filter_map(|[x0, y0, x1, y1]| {
+            let px = [x0 * TILE, y0 * TILE, (x1 * TILE).min(w) - x0 * TILE, (y1 * TILE).min(h) - y0 * TILE];
+            tighten(prev, cur, px)
+        })
+        .collect()
+}
+
+/// The smallest rectangle inside `r` covering every colour byte that differs.
+fn tighten(prev: &RawFrame, cur: &RawFrame, [x, y, w, h]: Rect) -> Option<Rect> {
+    let row = cur.width * 4;
+    fn line(f: &RawFrame, row: usize, x: usize, w: usize, yy: usize) -> &[u8] {
+        &f.bgra[yy * row + x * 4..][..w * 4]
+    }
+    let line = |f, yy| line(f, row, x, w, yy);
+    let differs = |yy: usize, xx: usize| line(prev, yy)[xx * 4..xx * 4 + 3] != line(cur, yy)[xx * 4..xx * 4 + 3];
+    let row_differs = |yy: usize| line(prev, yy) != line(cur, yy) && (0..w).any(|xx| differs(yy, xx));
+    let top = (y..y + h).find(|&yy| row_differs(yy))?;
+    let bottom = (top..y + h).rev().find(|&yy| row_differs(yy))?;
+    let (mut left, mut right) = (w, 0);
+    for yy in top..=bottom {
+        if line(prev, yy) == line(cur, yy) {
+            continue;
+        }
+        if let Some(l) = (0..left).find(|&xx| differs(yy, xx)) {
+            left = l;
+        }
+        if let Some(r) = (right..w).rev().find(|&xx| differs(yy, xx)) {
+            right = right.max(r);
+        }
+    }
+    (left <= right).then(|| [x + left, top, right - left + 1, bottom - top + 1])
+}
+
+/// Rows per strip a big part is cut into, so strips compress in parallel.
+const STRIP_PIXELS: usize = 1 << 19;
+
+/// `rects` cut into horizontal strips of about [`STRIP_PIXELS`] each. A whole picture of
+/// `fw`×`fh` stays whole: viewers take parts only on top of a whole picture of that size.
+pub fn strips(rects: &[Rect], (fw, fh): (usize, usize)) -> Vec<Rect> {
+    let mut out = Vec::new();
+    for &[x, y, w, h] in rects {
+        if [x, y, w, h] == [0, 0, fw, fh] {
+            out.push([x, y, w, h]);
+            continue;
+        }
+        let rows = (STRIP_PIXELS / w.max(1)).max(16);
+        let mut y0 = y;
+        while y0 < y + h {
+            let hh = rows.min(y + h - y0);
+            out.push([x, y0, w, hh]);
+            y0 += hh;
+        }
+    }
+    out
+}
+
+/// PNGs of `rects` of the frame, compressed in parallel.
+pub fn encode_pngs(frame: &RawFrame, rects: &[Rect]) -> Result<Vec<Vec<u8>>> {
+    if rects.len() < 2 {
+        return rects.iter().map(|&r| encode_png(frame, r)).collect();
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, 8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut out: Vec<Option<Result<Vec<u8>>>> = (0..rects.len()).map(|_| None).collect();
+    let slots: Vec<std::sync::Mutex<&mut Option<Result<Vec<u8>>>>> = out.iter_mut().map(std::sync::Mutex::new).collect();
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(rects.len()) {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&r) = rects.get(i) else { break };
+                    **slots[i].lock().unwrap() = Some(encode_png(frame, r));
+                }
+            });
+        }
+    });
+    drop(slots);
+    out.into_iter().map(|o| o.expect("every part is encoded")).collect()
 }
 
 /// A PNG (RGB, 8-bit) of `rect` of the frame. Fast compression: this runs per refresh.
 pub fn encode_png(frame: &RawFrame, [x, y, w, h]: Rect) -> Result<Vec<u8>> {
     anyhow::ensure!(x + w <= frame.width && y + h <= frame.height && w > 0 && h > 0, "bad rect");
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    for row in y..y + h {
+    let mut rgb = vec![0u8; w * h * 3];
+    for (row, out) in (y..y + h).zip(rgb.chunks_exact_mut(w * 3)) {
         let line = &frame.bgra[(row * frame.width + x) * 4..][..w * 4];
-        for px in line.chunks_exact(4) {
-            rgb.extend_from_slice(&[px[2], px[1], px[0]]);
+        for (px, o) in line.chunks_exact(4).zip(out.chunks_exact_mut(3)) {
+            o.copy_from_slice(&[px[2], px[1], px[0]]);
         }
     }
     let mut out = Vec::new();
@@ -217,7 +375,7 @@ impl Track {
 
 /// What to send for one stream now, if anything; advances `t`. `t.sent` is for the caller to
 /// set, once it has gone.
-fn step(t: &mut Track, generation: u64, read: impl FnOnce() -> Option<Arc<RawFrame>>, now: Instant) -> Option<(Arc<RawFrame>, Rect)> {
+fn step(t: &mut Track, generation: u64, read: impl FnOnce() -> Option<Arc<RawFrame>>, now: Instant) -> Option<(Arc<RawFrame>, Vec<Rect>)> {
     if t.generation != Some(generation) {
         // (This generation counts as read only once it has been, or it would never be again.)
         let cur = read()?;
@@ -233,9 +391,12 @@ fn step(t: &mut Track, generation: u64, read: impl FnOnce() -> Option<Arc<RawFra
     if t.too_big || now.duration_since(t.changed?) < STILL || t.sent_at.is_some_and(|s| now.duration_since(s) < MIN_GAP) {
         return None;
     }
-    let rect = dirty_rect(t.sent.as_deref(), &latest)?;
+    let rects = dirty_rects(t.sent.as_deref(), &latest);
+    if rects.is_empty() {
+        return None;
+    }
     t.sent_at = Some(now);
-    Some((latest, rect))
+    Some((latest, rects))
 }
 
 /// Sends lossless refreshes to one session while `wanted()` says so. Ends with the session.
@@ -277,33 +438,48 @@ pub async fn run(
             };
             let video = shared.video.clone();
             let now = Instant::now();
-            let Some((frame, rect)) = step(t, generation, || video.raw_frame(i as u8), now) else { continue };
+            let Some((frame, rects)) = step(t, generation, || video.raw_frame(i as u8), now) else { continue };
             let icc = video.icc(i as u8);
+            // Big parts in strips, so they compress on several cores at once.
+            let parts = strips(&rects, (frame.width, frame.height));
             let encoded = tokio::task::spawn_blocking(move || {
-                encode_png(&frame, rect).map(|png| (frame, match icc { Some(icc) => with_icc(&png, &icc), None => png }))
+                encode_pngs(&frame, &parts).map(|pngs| {
+                    let pngs: Vec<Vec<u8>> = match &icc {
+                        Some(icc) => pngs.iter().map(|p| with_icc(p, icc)).collect(),
+                        None => pngs,
+                    };
+                    (frame, parts, pngs)
+                })
             })
             .await;
-            let Ok(Ok((frame, png))) = encoded else { continue };
-            if png.len() > MAX_BYTES {
+            let Ok(Ok((frame, parts, pngs))) = encoded else { continue };
+            if pngs.iter().map(Vec::len).sum::<usize>() > MAX_BYTES {
                 // Whole next time, once it has changed: the same picture won't be any smaller.
                 t.sent = None;
                 t.too_big = true;
                 continue;
             }
-            let header = Header {
-                stream: i as u8,
-                x: rect[0],
-                y: rect[1],
-                w: rect[2],
-                h: rect[3],
-                fw: frame.width,
-                fh: frame.height,
-                capture_us: frame.capture_us,
-                rtp,
-            };
-            match send(&conn, &stream_bytes(&header, &png)).await {
-                Ok(()) => t.sent = Some(frame),
-                Err(e) => {
+            let mut failed = None;
+            for (rect, png) in parts.iter().zip(&pngs) {
+                let header = Header {
+                    stream: i as u8,
+                    x: rect[0],
+                    y: rect[1],
+                    w: rect[2],
+                    h: rect[3],
+                    fw: frame.width,
+                    fh: frame.height,
+                    capture_us: frame.capture_us,
+                    rtp,
+                };
+                if let Err(e) = send(&conn, &stream_bytes(&header, png)).await {
+                    failed = Some(e);
+                    break;
+                }
+            }
+            match failed {
+                None => t.sent = Some(frame),
+                Some(e) => {
                     tracing::debug!("lossless refresh: {e:#}");
                     t.sent = None;
                 }
@@ -325,11 +501,20 @@ pub fn to_bgra(data: &[u8], width: usize, height: usize, stride: usize, rgb: boo
     if stride < width * 4 || data.len() < stride * height.saturating_sub(1) + width * 4 {
         return None;
     }
-    let mut out = Vec::with_capacity(width * height * 4);
-    for row in data.chunks(stride).take(height) {
-        for px in row[..width * 4].chunks_exact(4) {
-            let (b, r) = if rgb { (px[2], px[0]) } else { (px[0], px[2]) };
-            out.extend_from_slice(&[b, px[1], r, 255]);
+    // Written into a sized buffer, pixel by pixel with fixed offsets, so it vectorises
+    // (pushing a pixel at a time didn't: this runs for every frame while sharp text is on).
+    let row_bytes = width * 4;
+    let mut out = vec![0u8; row_bytes * height];
+    for (row, dst) in data.chunks(stride).take(height).zip(out.chunks_exact_mut(row_bytes)) {
+        let src = &row[..row_bytes];
+        if rgb {
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                d.copy_from_slice(&[s[2], s[1], s[0], 255]);
+            }
+        } else {
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                d.copy_from_slice(&[s[0], s[1], s[2], 255]);
+            }
         }
     }
     Some(out)
@@ -379,6 +564,60 @@ mod tests {
     }
 
     #[test]
+    fn changes_far_apart_go_as_separate_tight_rects() {
+        let a = frame(256, 128, |x, y| [x as u8, y as u8, 7]);
+        let mut b = frame(256, 128, |x, y| [x as u8, y as u8, 7]);
+        let mut paint = |x0: usize, y0: usize, w: usize, h: usize| {
+            for y in y0..y0 + h {
+                for x in x0..x0 + w {
+                    b.bgra[(y * 256 + x) * 4 + 2] ^= 0xff;
+                }
+            }
+        };
+        paint(3, 5, 2, 17); // a caret
+        paint(200, 100, 40, 9); // a clock
+        let mut rects = dirty_rects(Some(&a), &b);
+        rects.sort();
+        assert_eq!(rects, vec![[3, 5, 2, 17], [200, 100, 40, 9]]);
+        assert!(dirty_rects(Some(&a), &a).is_empty());
+        assert_eq!(dirty_rects(None, &a), vec![[0, 0, 256, 128]]);
+        let mut x_only = frame(256, 128, |x, y| [x as u8, y as u8, 7]);
+        x_only.bgra[3] = 0;
+        assert!(dirty_rects(Some(&a), &x_only).is_empty(), "the padding byte isn't colour");
+        assert!(same(&a, &x_only) && !same(&a, &b));
+    }
+
+    #[test]
+    fn many_changes_merge_into_few_rects_that_cover_them_all() {
+        let a = frame(640, 320, |_, _| [0, 0, 0]);
+        // A grid of dots, one per tile: far more than MAX_RECTS.
+        let b = frame(640, 320, |x, y| if x % 40 == 1 && y % 40 == 1 { [255, 255, 255] } else { [0, 0, 0] });
+        let rects = dirty_rects(Some(&a), &b);
+        assert!(!rects.is_empty() && rects.len() <= MAX_RECTS);
+        for y in 0..320 {
+            for x in 0..640 {
+                if x % 40 == 1 && y % 40 == 1 {
+                    assert!(rects.iter().any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]), "({x},{y}) uncovered");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn strips_cover_a_rect_exactly_and_encode_in_parallel() {
+        let f = frame(2048, 700, |x, y| [(x * 3) as u8, (y * 5) as u8, (x ^ y) as u8]);
+        let parts = strips(&[[10, 20, 2000, 600]], (2048, 700));
+        assert_eq!(strips(&[[0, 0, 2048, 700]], (2048, 700)), vec![[0, 0, 2048, 700]], "a whole picture stays whole");
+        assert!(parts.len() > 1);
+        assert_eq!(parts.iter().map(|p| p[3]).sum::<usize>(), 600);
+        assert!(parts.windows(2).all(|w| w[0][1] + w[0][3] == w[1][1]));
+        let pngs = encode_pngs(&f, &parts).unwrap();
+        for (p, png) in parts.iter().zip(&pngs) {
+            assert_eq!(png, &encode_png(&f, *p).unwrap());
+        }
+    }
+
+    #[test]
     fn png_round_trips_every_pixel() {
         let f = frame(40, 30, |x, y| [(x * 6) as u8, (y * 8) as u8, ((x + y) * 3) as u8]);
         let png = encode_png(&f, [3, 4, 20, 10]).unwrap();
@@ -415,13 +654,13 @@ mod tests {
         // Same picture captured again: still counts as still.
         assert!(step(&mut t, 2, || Some(a.clone()), t0 + Duration::from_millis(200)).is_none());
         let (sent, rect) = step(&mut t, 2, || None, t0 + STILL).unwrap();
-        assert_eq!(rect, [0, 0, 16, 16]);
+        assert_eq!(rect, vec![[0, 0, 16, 16]]);
         t.sent = Some(sent);
         assert!(step(&mut t, 2, || None, t0 + Duration::from_secs(5)).is_none(), "already sent");
         let t1 = t0 + Duration::from_secs(6);
         assert!(step(&mut t, 3, || Some(b.clone()), t1).is_none());
         let (_, rect) = step(&mut t, 3, || None, t1 + STILL).unwrap();
-        assert_eq!(rect, [7, 0, 1, 16]);
+        assert_eq!(rect, vec![[7, 0, 1, 16]]);
     }
 
     #[test]
@@ -433,13 +672,13 @@ mod tests {
         step(&mut t, 1, || Some(a.clone()), t0);
         // The picture was chosen, but encoding it failed: nothing went.
         let (_, rect) = step(&mut t, 1, || None, t0 + STILL).unwrap();
-        assert_eq!(rect, [0, 0, 16, 16]);
+        assert_eq!(rect, vec![[0, 0, 16, 16]]);
         assert!(t.sent.is_none());
         // So the next is compared with what the viewer really has: nothing.
         let t1 = t0 + Duration::from_secs(1);
         step(&mut t, 2, || Some(b.clone()), t1);
         let (_, rect) = step(&mut t, 2, || None, t1 + STILL).unwrap();
-        assert_eq!(rect, [0, 0, 16, 16], "whole, not just what changed since the failed one");
+        assert_eq!(rect, vec![[0, 0, 16, 16]], "whole, not just what changed since the failed one");
     }
 
     #[test]
@@ -490,7 +729,7 @@ mod tests {
         let t1 = t0 + Duration::from_secs(5);
         step(&mut t, 2, || Some(b.clone()), t1);
         let (_, rect) = step(&mut t, 2, || None, t1 + STILL).unwrap();
-        assert_eq!(rect, [0, 0, 16, 16]);
+        assert_eq!(rect, vec![[0, 0, 16, 16]]);
     }
 
     #[test]

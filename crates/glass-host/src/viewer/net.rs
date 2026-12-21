@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
-use glass_proto::{CursorPos, InputEvent, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_CURSOR, KIND_KEYFRAME_REQUEST, KIND_NACK, KIND_PING, KIND_PONG, KIND_VIDEO, MAX_STREAMS, VideoHeader};
+use glass_proto::{CursorPos, InputEvent, KIND_PARITY, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_CURSOR, KIND_KEYFRAME_REQUEST, KIND_NACK, KIND_PING, KIND_PONG, KIND_VIDEO, MAX_STREAMS, VideoHeader};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use wtransport::tls::Sha256Digest;
@@ -443,7 +443,7 @@ impl Target {
 }
 
 pub fn codecs() -> Vec<&'static str> {
-    let mut codecs = vec!["h264", "opus"];
+    let mut codecs = vec!["h264", "opus", "fec"];
     #[cfg(target_os = "macos")]
     if super::decode::hevc_supported() {
         codecs.push("hevc");
@@ -710,6 +710,11 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         viewer.live.lock().unwrap().bytes += dgram.len() as u64;
                         pipe.asm.on_fragment(&h, &dgram, now);
                     }
+                    Some(KIND_PARITY) => {
+                        let Some(pipe) = dgram.get(1).and_then(|b| pipes.get_mut((b >> 4) as usize)) else { continue };
+                        viewer.live.lock().unwrap().bytes += dgram.len() as u64;
+                        pipe.asm.on_parity(&dgram, now);
+                    }
                     Some(KIND_PONG) if dgram.len() >= 24 => {
                         let sent = f64::from_le_bytes(dgram[8..16].try_into().unwrap());
                         let host_us = u64::from_le_bytes(dgram[16..24].try_into().unwrap());
@@ -929,10 +934,20 @@ async fn accept_streams(conn: Conn, viewer: Arc<Viewer>) {
                             png: Arc::new(png),
                         };
                         let mut ll = viewer.lossless.lock().unwrap();
-                        // A whole picture replaces what was there; parts stack on top.
-                        if l.x == 0 && l.y == 0 && l.w == l.fw && l.h == l.fh {
-                            ll.retain(|o| o.stream != l.stream);
-                        }
+                        // Parts stack on top; one that covers an earlier part (a whole picture
+                        // covers them all) replaces it, so a refresh sent in strips doesn't
+                        // push out parts still showing.
+                        let whole = l.x == 0 && l.y == 0 && l.w == l.fw && l.h == l.fh;
+                        ll.retain(|o| {
+                            o.stream != l.stream
+                                || !(whole
+                                    || (o.fw == l.fw
+                                        && o.fh == l.fh
+                                        && o.x >= l.x
+                                        && o.y >= l.y
+                                        && o.x + o.w <= l.x + l.w
+                                        && o.y + o.h <= l.y + l.h))
+                        });
                         ll.push(l);
                         if ll.len() > 32 {
                             ll.remove(0);
