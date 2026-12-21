@@ -16,6 +16,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Every computer
 
+- **A lost packet rarely shows any more.** Each frame carries a little extra that rebuilds a lost piece at once, instead of asking the computer to send it again: scrolling over a link that loses 1% of its packets, frames late by more than 50 ms went from 15% to under 1% in our simulation. Large frames only carry it for 30 seconds after a loss. `GLASS_FEC=0` turns it off. Thanks to ddedic.
 - **Sharp text sends only what changed.** A clock and a caret on opposite sides of the screen re-sent most of it: 1.6 MB on a 5K display, now under 1 kB. In the Glass app, the whole screen stays sharp after a change, not just the part that changed. Thanks to ddedic.
 - **Typing on a computer without a hardware video encoder is quicker** (most Linux computers). A small change took a whole picture's work, about 40 ms at 1080p; now 4–7 ms. `GLASS_PATCH_FRAMES=0` turns it off. Thanks to ddedic.
 - **A lost packet no longer stalls sound and the other displays while the computer restarts a capture** (a resize, another display, Sharp text).
