@@ -350,17 +350,24 @@ async function connect() {
   acceptIncoming(transport).catch(() => {});
 
   const reader = transport.datagrams.readable.getReader();
-  const killed = new Promise((resolve) => { kill = resolve; });
+  // Cancelling settles a waiting read at once, even on a transport that's stuck. (Not a race
+  // with a promise for the kill: that promise would keep something of every datagram, in
+  // Safari the datagram itself, for as long as the session lasts.)
+  let killedBy;
+  kill = (reason) => {
+    killedBy ??= reason;
+    reader.cancel().catch(() => {});
+  };
   for (;;) {
     let result;
     try {
-      result = await Promise.race([reader.read(), killed.then((reason) => ({ killed: reason }))]);
+      result = await reader.read();
     } catch (e) {
-      log('warn', `datagram read ended: ${e.message ?? e}`);
+      log('warn', killedBy ? `session killed: ${killedBy}` : `datagram read ended: ${e.message ?? e}`);
       break;
     }
-    if (result.killed) {
-      log('warn', `session killed: ${result.killed}`);
+    if (killedBy) {
+      log('warn', `session killed: ${killedBy}`);
       reader.releaseLock?.();
       break;
     }

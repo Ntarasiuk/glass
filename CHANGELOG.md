@@ -18,6 +18,12 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **A lost packet no longer stalls sound and the other displays while the computer restarts a capture** (a resize, another display, Sharp text).
 
+### Viewer
+
+- **Long sessions no longer use more and more memory.** The viewer kept a little of every packet for as long as it was connected.
+- **Your microphone works when this device's speakers don't.** Chrome stopped it after a second if the sound output was stuck.
+- **Lighter on phones and tablets.** The drawing layer is only over the picture while someone draws.
+
 ### Setup
 
 - **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
