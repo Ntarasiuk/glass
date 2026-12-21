@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds release tarballs into dist/.
-#   scripts/package.sh            macOS universal (on a Mac) and Linux (natively on Linux, for
-#                                 its own architecture, or x86_64 in Docker on a Mac when it's running)
+#   scripts/package.sh            macOS, universal and one per chip (on a Mac), and Linux (natively
+#                                 on Linux, for its own architecture, or x86_64 in Docker on a Mac
+#                                 when it's running)
 #   scripts/package.sh macos      just macOS
 #   scripts/package.sh linux      just Linux
 # Layout: glass/bin/glass, glass/share/glass/web/*, and on macOS
@@ -74,7 +75,15 @@ package_macos() {
     echo "warning: unsigned macOS build (permissions will reset on update)" >&2
   fi
   tarball darwin-universal "$universal" "$driver" "$nowplaying"
-  rm -f "$universal"
+  # One chip's half, for the installer and updates: about half the download. Taken from the
+  # signed binary: each half carries its own signature, with the same identity.
+  thin=$(mktemp)
+  for arch in arm64 x86_64; do
+    lipo "$universal" -thin "$arch" -output "$thin"
+    codesign --verify --strict "$thin" 2>/dev/null || [ -z "${CI:-}" ] || { echo "signing check failed ($arch)" >&2; exit 1; }
+    tarball "darwin-$arch" "$thin" "$driver" "$nowplaying"
+  done
+  rm -f "$universal" "$thin"
 }
 
 package_linux() {

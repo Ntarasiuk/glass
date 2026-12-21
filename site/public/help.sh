@@ -22,7 +22,11 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-*)
     major=$(sw_vers -productVersion | cut -d. -f1)
     [ "$major" -ge 13 ] || fail "Glass needs macOS 13 (Ventura) or newer; this Mac has $(sw_vers -productVersion)."
-    TARBALL="glass-latest-darwin-universal.tar.gz"
+    # This chip's half of the universal build. Asked of the hardware: under Rosetta (an app
+    # updating itself), uname says x86_64 on Apple silicon too.
+    arch=$(uname -m)
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || arch=arm64
+    TARBALL="glass-latest-darwin-$arch.tar.gz"
     ;;
   Linux-x86_64) TARBALL="glass-latest-linux-x86_64.tar.gz" ;;
   Linux-aarch64|Linux-arm64) TARBALL="glass-latest-linux-aarch64.tar.gz" ;;
@@ -33,10 +37,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM HUP
 
 info "Downloading Glass for this session (nothing is installed)"
+sum() { curl -fsSL --retry 3 --connect-timeout 15 "$BASE/releases/$1.sha256" -o "$tmp/glass.sha256" 2>/dev/null; }
+if ! sum "$TARBALL"; then
+  # Releases up to 0.24.3 have one Mac download for both chips.
+  case "$TARBALL" in *-darwin-*) TARBALL="glass-latest-darwin-universal.tar.gz" ;; esac
+  sum "$TARBALL" || fail "Couldn't fetch the checksum. Check your connection and try again."
+fi
 quiet=-s
 [ ! -t 2 ] || quiet=--progress-bar
 curl -fSL "$quiet" --retry 3 --connect-timeout 15 --speed-limit 1000 --speed-time 30 -H "X-Glass-Via: quick-support" "$BASE/releases/$TARBALL" -o "$tmp/glass.tar.gz" || fail "Download failed. Check your connection and try again."
-curl -fsSL --retry 3 --connect-timeout 15 "$BASE/releases/$TARBALL.sha256" -o "$tmp/glass.sha256" || fail "Couldn't fetch the checksum."
 expected=$(cut -d' ' -f1 < "$tmp/glass.sha256")
 if command -v sha256sum >/dev/null 2>&1; then
   actual=$(sha256sum "$tmp/glass.tar.gz" | cut -d' ' -f1)
