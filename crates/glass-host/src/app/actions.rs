@@ -219,7 +219,7 @@ pub fn install(at_login: bool) -> Result<String> {
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    anyhow::bail!("Glass didn't start.{}", agent::LOG_HINT)
+    anyhow::bail!("Glass didn't start.{}", agent::log_hint())
 }
 
 pub fn uninstall() -> Result<String> {

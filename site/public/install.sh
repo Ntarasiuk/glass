@@ -162,6 +162,10 @@ if [ -f "$plist" ]; then
 elif [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/glass.service" ]; then
   service=1
   if systemctl --user restart glass 2>/dev/null && sleep 2 && systemctl --user is-active --quiet glass; then running=1; fi
+elif grep -q ' supervise$' "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/glass.desktop" 2>/dev/null; then
+  # Linux without systemd.
+  service=1
+  if "$PREFIX/bin/glass" restart >/dev/null 2>&1; then running=1; fi
 fi
 [ -z "$running" ] || info "Restarted the Glass service"
 

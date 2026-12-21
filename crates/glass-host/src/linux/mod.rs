@@ -1,7 +1,8 @@
 //! Linux. On Wayland: xdg-desktop-portal + PipeWire capture, uinput input and wl-clipboard,
 //! built and tested against Hyprland (Omarchy). On X11 (`is_x11`): MIT-SHM capture of the
 //! root window, XTEST input and xclip, built and tested against XFCE. Both: VA-API or
-//! OpenH264 encode, PipeWire audio, and a systemd user service.
+//! OpenH264 encode, PipeWire audio, and a systemd user service (or, without systemd, a
+//! supervisor the desktop starts).
 
 pub mod agent;
 pub mod audio;
@@ -15,6 +16,7 @@ pub mod portal;
 pub mod privacy;
 pub mod session;
 pub mod setup;
+pub mod supervise;
 pub mod va_encode;
 pub mod video;
 mod x11_capture;

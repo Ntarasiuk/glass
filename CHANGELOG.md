@@ -9,6 +9,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
 - **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
 
+### Linux
+
+- **Runs without systemd.** On MX Linux with SysVinit, Void, Artix and the like, `glass setup` stopped at the background service. Glass now starts with your desktop there, and starts again if it fails. Run `glass setup` in the desktop session.
+
 ## 0.24.3
 
 December 21, 2026

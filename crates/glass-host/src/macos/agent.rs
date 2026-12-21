@@ -7,7 +7,11 @@ use std::process::Command;
 use anyhow::{Context, Result};
 
 pub const LABEL: &str = "dev.glassdesk.host";
-pub const LOG_HINT: &str = " Check ~/Library/Logs/Glass/agent.log.";
+
+/// Where to look when it doesn't start, for messages.
+pub fn log_hint() -> &'static str {
+    " Check ~/Library/Logs/Glass/agent.log."
+}
 
 pub fn plist_path() -> PathBuf {
     crate::home()

@@ -1,14 +1,21 @@
 //! Runs the host as a systemd user service tied to the graphical session. Desktops that
 //! never start `graphical-session.target` (XFCE, most X11 window managers) get an XDG
-//! autostart entry that starts the service at login instead.
+//! autostart entry that starts the service at login instead. Without systemd, that entry runs
+//! `glass supervise` ([`super::supervise`]), which does the service's job.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result};
 
+use super::supervise;
+
 pub const UNIT: &str = "glass.service";
-pub const LOG_HINT: &str = " Check `journalctl --user -u glass`.";
+
+/// Where to look when it doesn't start, for messages.
+pub fn log_hint() -> &'static str {
+    if is_supervised() { " Check ~/.local/state/glass/supervisor.log." } else { " Check `journalctl --user -u glass`." }
+}
 
 /// Session variables the host needs to reach Wayland or the X server, the portal and
 /// PipeWire.
@@ -44,8 +51,56 @@ fn has_session_target() -> bool {
     systemctl(&["is-active", "--quiet", "graphical-session.target"]).is_ok()
 }
 
+/// Whether there's a systemd to run the service. Its user instance out of reach (over some SSH
+/// logins, say) isn't a reason to do without: that fails, and says why.
+fn has_systemd() -> bool {
+    Path::new("/run/systemd/system").exists() || systemctl(&["show-environment"]).is_ok()
+}
+
+/// Set up to run without systemd.
+fn is_supervised() -> bool {
+    std::fs::read_to_string(autostart_path()).is_ok_and(|entry| entry.contains(" supervise\n"))
+}
+
 pub fn is_installed() -> bool {
-    unit_path().exists()
+    unit_path().exists() || is_supervised()
+}
+
+/// A path as an argument in a desktop entry's `Exec` line.
+fn exec_quoted(path: &Path) -> String {
+    let mut quoted = String::from("\"");
+    for c in path.to_string_lossy().chars() {
+        match c {
+            // Escaped for the argument, and that backslash for the entry.
+            '"' | '`' | '$' => quoted.extend(["\\\\", c.encode_utf8(&mut [0; 4])]),
+            '\\' => quoted.push_str("\\\\\\\\"),
+            '%' => quoted.push_str("%%"),
+            c => quoted.push(c),
+        }
+    }
+    quoted + "\""
+}
+
+fn install_supervised(exe: &Path, start_at_login: bool) -> Result<()> {
+    // From when this computer ran systemd: started by both, there would be two.
+    let _ = std::fs::remove_file(unit_path());
+    let _ = std::fs::remove_file(unit_path().with_file_name("graphical-session.target.wants").join(UNIT));
+    let entry = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=Glass\n\
+         Comment=Runs the Glass remote desktop host\n\
+         Exec={} supervise\n\
+         NoDisplay=true\n\
+         Hidden={}\n\
+         X-GNOME-Autostart-enabled=true\n",
+        exec_quoted(exe),
+        !start_at_login,
+    );
+    std::fs::create_dir_all(autostart_path().parent().unwrap())?;
+    std::fs::write(autostart_path(), entry)?;
+    // Takes over from the one running, if any.
+    supervise::start(exe)
 }
 
 /// Quiet: what it prints ("Created symlink…") would land on setup's spinner, so it's only
@@ -68,6 +123,10 @@ fn systemctl(args: &[&str]) -> Result<()> {
 /// Writes the unit for this binary and (re)starts it.
 pub fn install(start_at_login: bool) -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
+    if !has_systemd() {
+        return install_supervised(&exe, start_at_login);
+    }
+    supervise::stop();
     let unit = format!(
         "[Unit]\n\
          Description=Glass remote desktop host\n\
@@ -126,10 +185,14 @@ pub fn install(start_at_login: bool) -> Result<()> {
 }
 
 pub fn restart() -> Result<()> {
+    if is_supervised() {
+        return supervise::restart(&std::env::current_exe()?.canonicalize()?);
+    }
     systemctl(&["restart", UNIT])
 }
 
 pub fn uninstall() -> Result<()> {
+    supervise::stop();
     let _ = systemctl(&["disable", "--now", UNIT]);
     if unit_path().exists() {
         std::fs::remove_file(unit_path())?;
@@ -137,4 +200,15 @@ pub fn uninstall() -> Result<()> {
     let _ = std::fs::remove_file(autostart_path());
     let _ = systemctl(&["daemon-reload"]);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_survives_the_desktop_entry() {
+        assert_eq!(exec_quoted(Path::new("/home/jo/.glass/bin/glass")), r#""/home/jo/.glass/bin/glass""#);
+        assert_eq!(exec_quoted(Path::new("/a b/50%/$x")), r#""/a b/50%%/\\$x""#);
+    }
 }

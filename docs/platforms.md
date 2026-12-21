@@ -90,7 +90,7 @@ Windows shipped in 0.13.0 (beta); a ✅ there means it ran in a Windows 11 Arm V
 | Signed builds | ✅ stable identity | — | 🧪 Authenticode, timestamped | Windows: Azure Artifact Signing, a .pfx or SignPath (release.yml); unsigned until one is set up |
 | Managed deployment | ❌ | ❌ | ✅ per-machine MSI, 🧪 winget manifests | `msiexec /i glass-….msi /qn`; Program Files, starts for every user. The MSI restores one machine-wide FirewallScope (the older private any-address rule when none is saved; that fallback is not stored as `any`). The last `glass setup` wins; each user's bind is separate. A full MSI uninstall clears the scope. `glass uninstall --everything` clears it only when Glass is not installed for everyone. After changing bind, run `glass service install` again so the service copy's rule matches |
 | Admin policies (locked settings) | ❌ | ❌ | ✅ Group Policy / Intune (ADMX) | HKLM/HKCU\SOFTWARE\Policies\Glass; packaging/windows/policies |
-| Background service | ✅ LaunchAgent | ✅ systemd user | ✅ glassw at sign-in | |
+| Background service | ✅ LaunchAgent | ✅ systemd user, or `glass supervise` from XDG autostart without systemd | ✅ glassw at sign-in | |
 | Secure-desktop service (SYSTEM) | — | — | ✅ optional | `glass service install`; keeps a SYSTEM helper in the console session for the lock screen, UAC and Ctrl+Alt+Del. Host stays the only network/auth endpoint |
 | Self-update | ✅ | ✅ | ✅ | Windows MSI installs update with the MSI or winget; a policy can turn updates off |
 | Guided setup | ✅ | ✅ | ✅ (unattended) | Windows adds a firewall rule from the saved bind (Tailscale ranges only when bind is tailscale; none when loopback-only) and offers the secure-desktop service (one UAC prompt each) |

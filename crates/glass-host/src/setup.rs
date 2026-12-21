@@ -112,7 +112,7 @@ fn wait_for_host() -> Result<Status> {
         }
         if started.elapsed() > START_TIMEOUT {
             sp.error("Glass didn't start");
-            anyhow::bail!("{}", agent::LOG_HINT.trim());
+            anyhow::bail!("{}", agent::log_hint().trim());
         }
         std::thread::sleep(Duration::from_millis(300));
     }
@@ -350,7 +350,7 @@ pub async fn run_unattended(json: bool) -> Result<()> {
     } else if service.is_ok() {
         needs.push(Need {
             step: "service",
-            action: format!("Glass didn't start;{}", agent::LOG_HINT),
+            action: format!("Glass didn't start;{}", agent::log_hint()),
             on_screen: false,
         });
     }

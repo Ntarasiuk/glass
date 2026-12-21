@@ -14,7 +14,10 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyVa
 use windows::Win32::System::Threading::{OpenEventW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent, EVENT_MODIFY_STATE};
 use windows::core::{HSTRING, w};
 
-pub const LOG_HINT: &str = " Check %LOCALAPPDATA%\\Glass\\Logs\\agent.log.";
+/// Where to look when it doesn't start, for messages.
+pub fn log_hint() -> &'static str {
+    " Check %LOCALAPPDATA%\\Glass\\Logs\\agent.log."
+}
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Glass";
