@@ -153,11 +153,9 @@ impl Encoder {
             && !force_keyframe
             && patcher.ready()
             && let Some(changed) = &changed
+            // The same picture again is asked for to sharpen it (a refinement): OpenH264's.
+            && !changed.is_empty()
         {
-            if changed.is_empty() {
-                // Nothing the picture shows is different.
-                return Ok(None);
-            }
             let union = merge(&self.patched, changed);
             if union.len() <= self.patch_max {
                 let (w, h) = self.out;
@@ -616,6 +614,61 @@ mod tests {
                 assert!(ny == y && uv == interleaved, "{width}x{height} div {div}");
             }
         }
+    }
+
+    /// A picture with a character cell changed every step, 16 pixels further each time.
+    fn typed(base: &Frame, chars: usize) -> Frame {
+        let mut f = Frame { width: base.width, height: base.height, stride: base.stride, format: base.format, data: base.data.clone() };
+        for c in 0..chars {
+            for y in 100..112 {
+                for x in 0..8 {
+                    f.data[y * f.stride + (64 + c * 16 + x) * 4..][..3].copy_from_slice(&[(c * 40) as u8, 250, 5]);
+                }
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn small_changes_go_as_patch_frames_a_decoder_shows_exactly() {
+        let (w, h) = (640, 360);
+        let base = Frame { width: w, height: h, stride: w * 4, format: PixelFormat::Bgrx, data: [40, 60, 90, 0].repeat(w * h) };
+        let mut enc = Encoder::new(w, h, 30, 4_000_000, 1.0).unwrap();
+        enc.patcher = Some(crate::h264_patch::Patcher::new(w, h)); // Whatever GLASS_PATCH_FRAMES says.
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        let mut patches = 0;
+        // Typing, with a change too big for a patch in the middle, and typing after it.
+        for i in 0..12 {
+            let mut frame = typed(&base, i);
+            if i >= 6 {
+                frame.data[200 * w * 4..260 * w * 4].fill(200);
+            }
+            let (data, key) = enc.encode(&frame, i == 0).unwrap().expect("output");
+            let patch = data[4] == 0x01;
+            assert_eq!(patch, i != 0 && i != 6, "picture {i}");
+            assert!(key || i != 0);
+            patches += patch as usize;
+            // OpenH264 hands a picture over at once: nothing is held back to be reordered.
+            let shown = dec.decode(&data).unwrap().unwrap_or_else(|| panic!("picture {i} isn't shown at once"));
+            use openh264::formats::YUVSource;
+            let stride = shown.strides().0;
+            if patch {
+                let at = (106, 64 + (i - 1) * 16 + 3); // Inside the newest character.
+                assert_eq!(shown.y()[at.0 * stride + at.1], enc.y[at.0 * w + at.1], "picture {i}");
+            }
+        }
+        assert_eq!(patches, 10);
+    }
+
+    #[test]
+    fn the_same_picture_again_is_sharpened_not_skipped() {
+        let mut enc = Encoder::new(640, 360, 30, 300_000, 1.0).unwrap();
+        let mut frame = busy_frame(640, 360, PixelFormat::Bgrx);
+        frame.stride = 640 * 4;
+        frame.data.truncate(640 * 360 * 4);
+        enc.encode(&frame, true).unwrap();
+        let (data, _) = enc.encode(&frame, false).unwrap().expect("a refinement");
+        assert_ne!(data[4], 0x01, "OpenH264's own");
     }
 
     #[test]

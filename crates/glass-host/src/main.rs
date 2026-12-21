@@ -76,7 +76,8 @@ mod screens;
 mod server;
 mod setup;
 mod soft_encode;
-#[cfg(test)]
+// (It reads its CPU time with getrusage.)
+#[cfg(all(test, unix))]
 mod perf_bench;
 mod status;
 mod support;
