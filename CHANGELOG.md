@@ -24,10 +24,17 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **Your microphone works when this device's speakers don't.** Chrome stopped it after a second if the sound output was stuck.
 - **Lighter on phones and tablets.** The drawing layer is only over the picture while someone draws.
 
-### Setup
+### Setup and updates
 
 - **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
 - **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
+- **An update that couldn't be downloaded says so.** Glass said it had updated, and the menu bar icon showed "Updating…" until it restarted.
+- **A new version that can't start on a computer no longer replaces the one that works.** On Linux the installer says what's missing.
+- **The download shows its progress**, tries again when the connection drops, and gives up on one that has stalled.
+
+### Website
+
+- **glassdesk.dev/computers**: a computer's name opens it, commands copy when you press them, a computer with an old Glass says so, and a refresh that fails no longer empties the list. It has no analytics again, as the docs say.
 
 ## 0.24.3
 

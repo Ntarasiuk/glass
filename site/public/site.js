@@ -21,6 +21,35 @@ for (const block of document.querySelectorAll('.command')) {
     }
     setTimeout(() => { button.textContent = 'Copy'; }, 1600);
   });
+  // The command itself copies too (it's what people click), unless they're selecting part of it.
+  const code = block.querySelector('code');
+  if (code) code.addEventListener('click', () => { if (!String(getSelection())) button.click(); });
+}
+
+// A command on its own, without a button beside it.
+for (const chip of document.querySelectorAll('code.chip')) {
+  const command = chip.textContent;
+  const copy = async () => {
+    if (String(getSelection())) return;
+    try {
+      await navigator.clipboard.writeText(command);
+    } catch {
+      getSelection().selectAllChildren(chip);
+      return;
+    }
+    if (window.agentlens) window.agentlens.track('copy_command', { command: command.slice(0, 100) });
+    chip.classList.add('copied');
+    setTimeout(() => chip.classList.remove('copied'), 1600);
+  };
+  chip.tabIndex = 0;
+  chip.setAttribute('role', 'button');
+  chip.setAttribute('aria-label', `Copy: ${command}`);
+  chip.addEventListener('click', copy);
+  chip.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    copy();
+  });
 }
 
 // Mac/Linux or Windows commands: the switch flips them and remembers the choice.
