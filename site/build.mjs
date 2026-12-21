@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 // Generates the docs in every format from docs.md (the single source), and copies the
 // latest release into public/. Run before `wrangler deploy` (npm run deploy does).
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { marked } from 'marked';
 import { HOST_PAGES } from './platforms.mjs';
+import { buildViewer } from './viewer.mjs';
 
 // Headings get ids (`## Connecting` → #connecting), so passages can be linked and quoted.
 marked.use({
@@ -456,8 +457,7 @@ ${pages.map(([path, src]) => `  <url><loc>${SITE}${path}</loc><lastmod>${lastMod
 );
 
 // The web client, for remote access from anywhere (glassdesk.dev/app/#r=…).
-rmSync('public/app', { recursive: true, force: true });
-cpSync('../web', 'public/app', { recursive: true });
+await buildViewer('../web', 'public/app');
 
 // Releases: ../dist (scripts/package.sh, or the signed CI build fetched from GitHub when dist
 // lacks this version). "latest" is always this Cargo.toml version, so the installer can't

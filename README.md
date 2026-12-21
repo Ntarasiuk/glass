@@ -211,7 +211,7 @@ NSPasteboard, files ◀─▶ control + file streams ◀────────
 |---|---|
 | [`crates/glass-host`](crates/glass-host) | The `glass` binary: WebTransport/HTTPS server, sessions, files, setup. Platform code in `src/macos/` and `src/linux/`. |
 | [`crates/glass-proto`](crates/glass-proto) | Wire format, mirrored in `web/proto.js`. |
-| [`web`](web) | Browser client. Plain JS, no build step. |
+| [`web`](web) | Browser client. Plain JS, no build step (glassdesk.dev/app bundles it: `site/viewer.mjs`). |
 | [`site`](site) | glassdesk.dev: a Cloudflare Worker with D1, plus the WebRTC introducer (a Durable Object). |
 
 ## Security and privacy

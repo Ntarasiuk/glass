@@ -41,6 +41,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Website
 
+- **glassdesk.dev/app opens faster**: 5 requests instead of 112, a third less to download, and nothing but the page when you come back. On a link with a 150 ms round trip the viewer is ready in 1.1 s instead of 1.5 s, and in 0.3 s the next time instead of 0.9 s.
 - **glassdesk.dev/computers**: a computer's name opens it, commands copy when you press them, a computer with an old Glass says so, and a refresh that fails no longer empties the list. It has no analytics again, as the docs say.
 
 ## 0.24.3
