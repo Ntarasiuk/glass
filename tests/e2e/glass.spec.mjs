@@ -953,9 +953,31 @@ test.describe('updates', () => {
     await expect(page.locator('.toast', { hasText: 'Update available' })).toHaveCount(0);
   });
 
+  it('opening it again fetches the page, not its files', async ({ page, host }) => {
+    await open(page, host);
+    const sizes = () => page.evaluate(() => performance.getEntriesByType('resource')
+      .filter((r) => /\/v\/\d+\/.*\.js$/.test(r.name)).map((r) => r.transferSize));
+    expect((await sizes()).filter((n) => n > 0).length).toBeGreaterThan(20);
+    // A visit of its own: a reload asks the host about every file again.
+    await page.goto('about:blank');
+    await open(page, host);
+    const again = await sizes();
+    expect(again.length).toBeGreaterThan(20);
+    expect(again.filter((n) => n > 0)).toEqual([]);
+    // An address of another version is answered, but not to keep.
+    const { version } = await host.get('/config.json');
+    const kept = async (v) => (await fetch(`${host.base}/v/${v}/proto.js`)).headers.get('cache-control');
+    expect(await kept(version)).toContain('immutable');
+    expect(await kept('1')).toBe('no-store');
+    // Both times on the connection opened while the page was loading (boot.js).
+    const { readFileSync } = await import('node:fs');
+    const ahead = () => readFileSync(`${host.dir}/logs/client.log`, 'utf8').match(/"ahead":(true|false)/g);
+    await expect.poll(ahead).toEqual(['"ahead":true', '"ahead":true']);
+  });
+
   test('reloads into new client code after an update', async ({ page }) => {
     // Its own copy of the web files: touching the shared ones would reload every other test's page.
-    const { cpSync, mkdtempSync, utimesSync } = await import('node:fs');
+    const { appendFileSync, cpSync, mkdtempSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const webDir = mkdtempSync(`${tmpdir()}/glass-web-`);
     cpSync(new URL('../../web', import.meta.url), webDir, { recursive: true });
@@ -963,9 +985,8 @@ test.describe('updates', () => {
     try {
       await open(page, host);
       const { version } = await host.get('/config.json');
-      // Simulate an update by bumping a web file's modification time.
-      const now = new Date(Date.now() + 5000);
-      utimesSync(`${webDir}/icon.svg`, now, now);
+      // Simulate an update by changing a web file.
+      appendFileSync(`${webDir}/icon.svg`, '<!-- newer -->');
       expect((await host.get('/config.json')).version).not.toBe(version);
       const reloaded = page.waitForEvent('load', { timeout: 20_000 });
       await host.stop();

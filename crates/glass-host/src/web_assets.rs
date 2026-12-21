@@ -23,17 +23,49 @@ const FOREVER: &str = "public, max-age=31536000, immutable";
 const ROOTS: [&str; 3] = ["boot.js", "main.js", "worker.js"];
 const MODULE_TAG: &str = "<script type=\"module\" src=\"";
 
-/// Changes when any of the viewer's files does (the newest one's time).
+/// Changes when any of the viewer's files does, in any folder. It's made from what's in them:
+/// their times alone aren't enough for an address that's kept a year (a package may give
+/// every file the same one). They're only read again when a name, size or time changed.
 pub fn version(dir: &Path) -> String {
-    let newest = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| e.metadata().ok()?.modified().ok())
-        .max()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .unwrap_or_default();
-    format!("{}", newest.as_millis())
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    static LAST: Mutex<Option<(PathBuf, u64, String)>> = Mutex::new(None);
+    let files = files(dir);
+    let mut stamp = DefaultHasher::new();
+    files.hash(&mut stamp);
+    let stamp = stamp.finish();
+    let mut last = LAST.lock().unwrap();
+    if let Some((d, s, version)) = last.as_ref()
+        && d == dir
+        && *s == stamp
+    {
+        return version.clone();
+    }
+    let mut content = DefaultHasher::new();
+    for (path, ..) in &files {
+        path.strip_prefix(dir).unwrap_or(path).hash(&mut content);
+        std::fs::read(path).unwrap_or_default().hash(&mut content);
+    }
+    let version = content.finish().to_string();
+    *last = Some((dir.to_owned(), stamp, version.clone()));
+    version
+}
+
+/// Every file under `dir` with its size and time, sorted.
+fn files(dir: &Path) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(meta) = std::fs::metadata(entry.path()) else { continue };
+            if meta.is_dir() {
+                folders.push(entry.path());
+            } else {
+                found.push((entry.path(), meta.len(), meta.modified().ok()));
+            }
+        }
+    }
+    found.sort();
+    found
 }
 
 /// `config`: what `/config.json` answers, which the page carries too (`CONFIG_META`).
@@ -216,6 +248,28 @@ mod tests {
         std::fs::write(dir.join("lib/a.js"), "import { b } from '../b.js'\n").unwrap();
         std::fs::write(dir.join("b.js"), "import './main.js'\n").unwrap();
         assert_eq!(modules(&dir, &["main.js"]), ["b.js", "lib/a.js", "main.js"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_version_follows_what_is_in_the_files() {
+        let dir = std::env::temp_dir().join(format!("glass-web-version-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("vendor")).unwrap();
+        let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1);
+        let write = |name: &str, text: &str, time| {
+            std::fs::write(dir.join(name), text).unwrap();
+            std::fs::File::options().write(true).open(dir.join(name)).unwrap().set_modified(time).unwrap();
+        };
+        write("main.js", "1", at);
+        write("vendor/ui.js", "1", at);
+        let first = version(&dir);
+        assert!(first.bytes().all(|b| b.is_ascii_digit()), "sw.js reads it as digits");
+        // Only a folder's file changed.
+        write("vendor/ui.js", "2", at + std::time::Duration::from_secs(1));
+        assert_ne!(version(&dir), first);
+        // Back to what it was, at another time: the same files, the same address.
+        write("vendor/ui.js", "1", at + std::time::Duration::from_secs(2));
+        assert_eq!(version(&dir), first);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
