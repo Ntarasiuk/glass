@@ -13,6 +13,9 @@ const PING_INTERVAL_MS = 500;
 const CLOCK_SAMPLES = 16;
 const RECONNECT_MIN_MS = 250;
 const RECONNECT_MAX_MS = 5000;
+// A connection opened ahead of the page (boot.js) is used if hello can go this soon: the
+// host gives one that says nothing 15 s.
+const PRECONNECT_MAX_MS = 8000;
 // Pongs arrive every PING_INTERVAL_MS, so this long without any datagram means the
 // session is dead even if the transport hasn't noticed (e.g. after iPadOS suspends the tab).
 const SILENCE_TIMEOUT_MS = 3000;
@@ -120,8 +123,33 @@ function videoStream(index) {
   return (streams[index] ??= new VideoStream(index, streamEnv));
 }
 
+let early; // { url, certHash, transport, at, failed }: opened before main.js was ready
+const pinned = (hash) => (hash ? { serverCertificateHashes: [{ algorithm: 'sha-256', value: new Uint8Array(hash) }] } : {});
+function preconnect(data) {
+  if (early || transport || typeof WebTransport === 'undefined') return;
+  try {
+    const opened = { url: data.url, certHash: JSON.stringify(data.certHash ?? null), transport: new WebTransport(data.url, pinned(data.certHash)), at: performance.now(), failed: false };
+    const fail = () => { opened.failed = true; };
+    opened.transport.ready.catch(fail);
+    opened.transport.closed.then(fail, fail);
+    early = opened;
+  } catch {}
+}
+/** The connection opened ahead, if it's the one wanted now and still good. Once only. */
+function takeEarly() {
+  const opened = early;
+  early = undefined;
+  if (!opened) return undefined;
+  const fits = !rtcPort && !opened.failed && opened.url === url && opened.certHash === JSON.stringify(certHash ?? null) && performance.now() - opened.at < PRECONNECT_MAX_MS;
+  if (fits) return opened.transport;
+  try { opened.transport.close(); } catch {}
+  return undefined;
+}
+
 self.onmessage = async ({ data }) => {
-  if (data.type === 'init') {
+  if (data.type === 'preconnect') {
+    preconnect(data);
+  } else if (data.type === 'init') {
     ({ url, certHash, token, link, pass, grant, rtcPort, device } = data);
     localCursor = Boolean(data.localCursor);
     wideColor = Boolean(data.wideColor);
@@ -307,13 +335,17 @@ function stopMicPort() {
 
 /** Resolves when the session ends; throws if it never came up. */
 async function connect() {
-  const options = certHash
-    ? { serverCertificateHashes: [{ algorithm: 'sha-256', value: new Uint8Array(certHash) }] }
-    : {};
-  log('info', 'connecting', rtcPort ? { remote: true } : { url, pinned: !!certHash });
+  const ahead = takeEarly();
+  log('info', 'connecting', rtcPort ? { remote: true } : { url, pinned: !!certHash, ahead: !!ahead });
   aborted = false;
   attemptAt = performance.now();
-  transport = rtcPort ? new RtcTransport(rtcPort) : new WebTransport(url, options);
+  transport = rtcPort ? new RtcTransport(rtcPort) : ahead ?? new WebTransport(url, pinned(certHash));
+  if (ahead) {
+    // It may have failed for a reason of its own: then this is the first real attempt.
+    const ok = await ahead.ready.then(() => true, () => false);
+    if (aborted) throw new Error('attempt ended');
+    if (!ok) transport = new WebTransport(url, pinned(certHash));
+  }
   const session = transport;
   // Ended on purpose while it was coming up: nothing more goes to this host.
   const stillWanted = () => { if (aborted) throw new Error('attempt ended'); };

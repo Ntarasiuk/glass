@@ -20,7 +20,7 @@ use tower_http::services::ServeDir;
 /// Kept a year, and never asked about again: a changed file has another address.
 const FOREVER: &str = "public, max-age=31536000, immutable";
 /// The scripts the page starts from (`main.js` starts `worker.js`).
-const ROOTS: [&str; 2] = ["main.js", "worker.js"];
+const ROOTS: [&str; 3] = ["boot.js", "main.js", "worker.js"];
 const MODULE_TAG: &str = "<script type=\"module\" src=\"";
 
 /// Changes when any of the viewer's files does (the newest one's time).
@@ -36,11 +36,16 @@ pub fn version(dir: &Path) -> String {
     format!("{}", newest.as_millis())
 }
 
-pub fn routes(web_dir: PathBuf) -> axum::Router {
+/// `config`: what `/config.json` answers, which the page carries too (`CONFIG_META`).
+pub fn routes<C, F>(web_dir: PathBuf, config: C) -> axum::Router
+where
+    C: Fn() -> F + Clone + Send + Sync + 'static,
+    F: Future<Output = serde_json::Value> + Send,
+{
     let (index_dir, file_dir) = (web_dir.clone(), web_dir);
     let page = move || {
-        let dir = index_dir.clone();
-        async move { index(&dir).await }
+        let (dir, config) = (index_dir.clone(), config.clone());
+        async move { index(&dir, &config().await).await }
     };
     axum::Router::new()
         .route("/", get(page.clone()))
@@ -55,13 +60,14 @@ pub fn routes(web_dir: PathBuf) -> axum::Router {
 }
 
 /// The page, with its scripts under this version's prefix and their imports listed.
-async fn index(dir: &Path) -> Response {
+async fn index(dir: &Path, config: &serde_json::Value) -> Response {
+    let with_config = |page: &str| Html(page.replacen(CONFIG_AT, &format!("{}{CONFIG_AT}", config_meta(config)), 1)).into_response();
     static PAGE: Mutex<Option<(String, String)>> = Mutex::new(None);
     let version = version(dir);
     if let Some((v, page)) = PAGE.lock().unwrap().as_ref()
         && *v == version
     {
-        return Html(page.clone()).into_response();
+        return with_config(page);
     }
     let dir = dir.to_owned();
     let built = tokio::task::spawn_blocking(move || {
@@ -73,11 +79,22 @@ async fn index(dir: &Path) -> Response {
     .flatten();
     match built {
         Some((version, page)) => {
-            *PAGE.lock().unwrap() = Some((version, page.clone()));
-            Html(page).into_response()
+            let response = with_config(&page);
+            *PAGE.lock().unwrap() = Some((version, page));
+            response
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }
+}
+
+/// Where the page's copy of the config goes: ahead of everything that could want it.
+const CONFIG_AT: &str = "<title>";
+
+/// The config as the page carries it (boot.js reads it), so connecting doesn't wait for a
+/// request of its own.
+fn config_meta(config: &serde_json::Value) -> String {
+    let text = config.to_string().replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+    format!("<meta name=\"glass-config\" content=\"{text}\">\n  ")
 }
 
 /// One of the viewer's files by its versioned address.

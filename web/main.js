@@ -1,6 +1,7 @@
 // Main thread: wires input, UI and the worker together. Video and networking live
 // in worker.js so the main thread only handles input and small DOM updates.
 
+import { config as pageConfig, listen, withOverrides, worker, wtUrl as wtUrlOf } from './boot.js';
 import { Input, inputEvent } from './proto.js';
 import { attachInput } from './input.js';
 import { attachGamepads } from './gamepad.js';
@@ -221,7 +222,7 @@ let lastViewport = '';
 // Remote: no host serves this page, so there's no config to fetch.
 const config = remoteKey
   ? { wtPort: 0, wtHost: null, certHash: null, version: null }
-  : await fetch('config.json').then((r) => r.json());
+  : pageConfig ?? withOverrides(await fetch('config.json').then((r) => r.json()));
 
 // Reload into new client code when the host's web files change (checked on reconnect
 // and when the tab comes back), so a long-lived tab never runs stale code.
@@ -251,8 +252,7 @@ async function refreshCertHash() {
     }
   } catch {}
 }
-// By this module's own address (versioned, so the browser keeps it), not the page's.
-const worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
+// The worker is already running, and connecting if it could (boot.js).
 worker.onerror = (e) => log('error', `worker: ${e.message}`, { src: `${e.filename}:${e.lineno}` });
 
 const control = (msg) => worker.postMessage({ type: 'control', msg });
@@ -836,7 +836,7 @@ function armMachineTimeout() {
   if (currentHost !== homeHost) machineTimer = setTimeout(giveUpOnMachine, MACHINE_CONNECT_TIMEOUT_MS);
 }
 // A machine is "host" (default port) or "host:port".
-const wtUrl = (machine) => `https://${machine.includes(':') ? machine : `${machine}:${config.wtPort}`}/`;
+const wtUrl = (machine) => wtUrlOf(machine, config.wtPort);
 const machineId = (m) => (m.wt_port && m.wt_port !== config.wtPort ? `${m.dns}:${m.wt_port}` : m.dns);
 
 // Remote access: the WebRTC connection lives here (the main thread) and is relayed to the
@@ -989,7 +989,7 @@ let displays = [];
 const streamedWindows = new Set();
 const transfers = new Map(); // id -> toast
 
-worker.onmessage = ({ data }) => {
+const onWorker = ({ data }) => {
   switch (data.type) {
     case 'cursor':
       cursor.setPosition(data.pos);
@@ -1102,6 +1102,7 @@ worker.onmessage = ({ data }) => {
       break;
   }
 };
+listen(onWorker);
 
 // On a slow link the first picture has to share it with everything else, so it goes first:
 // the main screen, then sound and the mic (the worker), then the other displays' previews,

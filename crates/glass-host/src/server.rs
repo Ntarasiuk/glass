@@ -164,7 +164,7 @@ pub async fn run(
                 }
                 None => None,
             };
-            Json(serde_json::json!({
+            serde_json::json!({
                 "wtPort": wt_port,
                 "wtHost": wt_host,
                 // Who this is, for an app that remembers it (and finds it again over a VPN).
@@ -176,8 +176,14 @@ pub async fn run(
                 // The sign-in screen offers single sign-on.
                 "sso": crate::oidc::enabled(),
                 "ldap": crate::ldap::enabled(),
-            }))
+            })
         }
+    };
+    // The page carries the same answer, so it needn't ask before it connects.
+    let page_config = client_config.clone();
+    let client_config = move || {
+        let config = client_config.clone();
+        async move { Json(config().await) }
     };
     let _ = SHARED.set(shared.clone());
     let _ = CLIENT_LOG.set(client_log.clone());
@@ -218,7 +224,7 @@ pub async fn run(
             post(move |body: String| append_client_log(client_log.clone(), body)),
         )
         // The viewer's files, smaller on the way: they're most of what opening Glass sends.
-        .merge(crate::web_assets::routes(web_dir.clone()).layer(CompressionLayer::new()))
+        .merge(crate::web_assets::routes(web_dir.clone(), page_config).layer(CompressionLayer::new()))
         .fallback_service(tower::ServiceBuilder::new().layer(CompressionLayer::new()).service(ServeDir::new(web_dir)))
         // Nothing is kept by a browser but the viewer's files by their versioned addresses
         // (web_assets): a file that changes has a new one, so no stale worker lingers.
