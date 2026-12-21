@@ -93,7 +93,10 @@ fn service_step() -> Result<()> {
     }
     let sp = spinner();
     sp.start("Turning on Glass");
-    agent::install(true)?;
+    if let Err(e) = agent::install(true) {
+        sp.error("Couldn't turn on Glass");
+        return Err(e);
+    }
     sp.stop("Glass runs in the background and starts when you log in");
     Ok(())
 }
@@ -173,20 +176,24 @@ fn finish(tailnet: Option<String>) -> Result<()> {
                 }
             };
             match link {
-                Some((url, link)) => note(
-                    "Connect from your iPad",
-                    format!(
-                        "{qr}\n\
-                         Point the iPad's camera here, or open the link on it:\n{url}\n\n\
-                         Works from any network, on one device, within {ttl}, and gives that device {grant}.\n\
-                         Make another any time: {again}",
-                        qr = qr(&url),
-                        url = style(&url).cyan().underlined(),
-                        ttl = access::describe(access::LINK_TTL),
-                        grant = access::describe(link.grant),
-                        again = style("glass link").bold(),
-                    ),
-                )?,
+                Some((url, link)) => {
+                    note(
+                        "Connect from your iPad",
+                        format!(
+                            "{qr}\n\
+                             Point the iPad's camera here, or open the link below on it.\n\n\
+                             Works from any network, on one device, within {ttl}, and gives that device {grant}.\n\
+                             Make another any time: {again}",
+                            qr = qr(&url),
+                            ttl = access::describe(access::LINK_TTL),
+                            grant = access::describe(link.grant),
+                            again = style("glass link").bold(),
+                        ),
+                    )?;
+                    // Not in the box, which breaks it across lines: in one piece, the terminal
+                    // can open it and it copies whole.
+                    log::remark(style(&url).cyan().underlined())?;
+                }
                 None => note(
                     "Use Glass on this computer",
                     format!(
