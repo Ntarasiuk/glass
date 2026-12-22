@@ -2082,7 +2082,9 @@ async function startMic() {
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
-    micContext ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    // No speakers: it plays nothing, and Chrome suspends a context whose output device won't
+    // play, the microphone with it. (Browsers without `sinkId` ignore this.)
+    micContext ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive', sinkId: { type: 'none' } });
     await micContext.resume();
     await micContext.audioWorklet.addModule('mic-worklet.js');
     if (micStarting !== start) {

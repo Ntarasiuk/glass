@@ -92,6 +92,36 @@ test('drawing: a second finger neither joins the stroke nor ends it', () => {
   a.setEnabled(false);
 });
 
+test('drawing: the overlay is only over the video while there\'s something to draw', () => {
+  globalThis.document = { createElement: () => fakeElement(), body: fakeElement(), querySelectorAll: () => [] };
+  globalThis.ResizeObserver = class { observe() {} };
+  globalThis.innerWidth = globalThis.innerHeight = 100;
+  globalThis.devicePixelRatio = 2;
+  let frame;
+  globalThis.requestAnimationFrame = (fn) => { frame = fn; return 1; };
+  const screens = fakeElement();
+  screens.querySelectorAll = () => [];
+  let overlay;
+  screens.after = (el) => { overlay = el; };
+  const a = createAnnotator({ screens, send() {} });
+  const shown = () => (overlay.hidden ? 'hidden' : `${overlay.width}x${overlay.height}`);
+  assert.equal(shown(), 'hidden');
+  a.invalidate(); // a pinch
+  assert.equal(shown(), 'hidden');
+  assert.equal(frame, undefined, 'and nothing is drawn for it');
+  // Another viewer draws, then clears.
+  a.onMessage({ t: 'annotate', sender: 7, stroke: { id: 1, stream: 0, points: [[0.5, 0.5]] } });
+  assert.equal(shown(), '200x200');
+  a.onMessage({ t: 'annotateClear', sender: 7 });
+  frame();
+  assert.equal(shown(), 'hidden');
+  a.setEnabled(true);
+  assert.equal(shown(), '200x200');
+  a.setEnabled(false);
+  frame();
+  assert.equal(shown(), 'hidden');
+});
+
 test('notifications: an earlier host\'s welcome, answered late, leaves the later one\'s subscription', async () => {
   let release;
   const getting = new Promise((r) => { release = r; });

@@ -153,6 +153,8 @@
       background: linear-gradient(90deg, transparent, var(--accent), transparent);
       animation: sheen 1.4s var(--ease-out) infinite;
     }
+    /* Hidden isn't stopped: it could keep the compositor busy over a still screen. */
+    #status.gone .rail::after { animation: none; }
     #status[data-state="error"] .rail::after { background: linear-gradient(90deg, transparent, var(--bad), transparent); }
     @keyframes sheen { from { transform: translateX(-100%); } to { transform: translateX(230%); } }
 
