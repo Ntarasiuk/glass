@@ -42,12 +42,38 @@ pub struct Encoder {
     src: (usize, usize),
     div: usize,
     out: (usize, usize),
-    y: Vec<u8>,
-    u: Vec<u8>,
-    v: Vec<u8>,
+    pub(crate) y: Vec<u8>,
+    pub(crate) u: Vec<u8>,
+    pub(crate) v: Vec<u8>,
     threads: usize,
     /// One slice per thread is set once OpenH264 has initialised (on the first frame).
     sliced: bool,
+    /// The source picture `y`, `u`, `v` were last converted from, to find what changed.
+    prev: Vec<u8>,
+    /// Writes patch frames (crate::h264_patch); `None` when they're turned off.
+    pub(crate) patcher: Option<crate::h264_patch::Patcher>,
+    /// Macroblocks changed since OpenH264's last picture (ascending raster addresses).
+    pub(crate) patched: Vec<u32>,
+    /// At most this many macroblocks in a patch frame.
+    pub(crate) patch_max: usize,
+}
+
+/// A patch frame carries at most this many macroblocks (384 bytes each); past it,
+/// OpenH264 codes the picture. 16 is about 6 kB: typing then runs OpenH264 about once
+/// a second instead of per key (perf_bench.rs).
+const PATCH_MAX_MBS: usize = 16;
+
+fn patches_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("GLASS_PATCH_FRAMES").map_or(true, |v| v != "0"))
+}
+
+/// How many macroblocks a patch frame may carry (`GLASS_PATCH_MAX_MBS`, for tuning).
+fn patch_max_mbs() -> usize {
+    static MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MAX.get_or_init(|| {
+        std::env::var("GLASS_PATCH_MAX_MBS").ok().and_then(|v| v.parse().ok()).unwrap_or(PATCH_MAX_MBS)
+    })
 }
 
 /// Cores for colour conversion and OpenH264's slices.
@@ -88,6 +114,10 @@ impl Encoder {
             v: vec![0; (w / 2) * (h / 2)],
             threads,
             sliced: false,
+            prev: Vec::new(),
+            patcher: patches_on().then(|| crate::h264_patch::Patcher::new(w, h)),
+            patched: Vec::new(),
+            patch_max: patch_max_mbs(),
         })
     }
 
@@ -118,14 +148,23 @@ impl Encoder {
         frame: &Frame,
         force_keyframe: bool,
     ) -> Result<Option<(Vec<u8>, bool)>> {
-        to_i420(
-            frame,
-            self.div,
-            self.out,
-            &mut self.y,
-            &mut self.u,
-            &mut self.v,
-        );
+        let changed = self.convert_changes(frame);
+        if let Some(patcher) = self.patcher.as_mut()
+            && !force_keyframe
+            && patcher.ready()
+            && let Some(changed) = &changed
+            // The same picture again is asked for to sharpen it (a refinement): OpenH264's.
+            && !changed.is_empty()
+        {
+            let union = merge(&self.patched, changed);
+            if union.len() <= self.patch_max {
+                let (w, h) = self.out;
+                if let Some(data) = patcher.patch(&union, (&self.y, &self.u, &self.v), (w, h)) {
+                    self.patched = union;
+                    return Ok(Some((data, false)));
+                }
+            }
+        }
         if force_keyframe {
             self.h264.force_intra_frame();
         }
@@ -133,12 +172,87 @@ impl Encoder {
         let yuv = YUVSlices::new((&self.y, &self.u, &self.v), (w, h), (w, w / 2, w / 2));
         let bits = self.h264.encode(&yuv).map_err(|e| anyhow!("encode: {e}"))?;
         let keyframe = matches!(bits.frame_type(), FrameType::IDR | FrameType::I);
-        let data = bits.to_vec();
+        let mut data = bits.to_vec();
         if !self.sliced {
             self.sliced = true;
             self.split_slices();
         }
-        Ok((!data.is_empty()).then_some((data, keyframe)))
+        if data.is_empty() {
+            return Ok(None);
+        }
+        self.patched.clear();
+        if let Some(patcher) = self.patcher.as_mut()
+            && let Some(rewritten) = patcher.rewrite(&data)
+        {
+            data = rewritten;
+        }
+        Ok(Some((data, keyframe)))
+    }
+
+    /// Brings `y`, `u`, `v` up to date with `frame`, converting only the macroblock rows
+    /// that changed since the last frame. Returns the changed macroblocks (ascending
+    /// raster addresses), or `None` when everything was converted (no earlier picture to
+    /// compare with).
+    fn convert_changes(&mut self, frame: &Frame) -> Option<Vec<u32>> {
+        let (w, h) = self.out;
+        let div = self.div;
+        let row_bytes = w * div * 4;
+        let comparable = self.patcher.is_some()
+            && self.prev.len() == frame.data.len()
+            && frame.stride * frame.height == frame.data.len();
+        if !comparable {
+            to_i420(frame, div, self.out, &mut self.y, &mut self.u, &mut self.v);
+            if self.patcher.is_some() {
+                self.prev.clear();
+                self.prev.extend_from_slice(&frame.data);
+            }
+            return None;
+        }
+        let (mbw, mbh) = (w.div_ceil(16), h.div_ceil(16));
+        let mb_bytes = 16 * div * 4;
+        let mut changed = Vec::new();
+        let mut rows = Vec::new();
+        for my in 0..mbh {
+            let (y0, y1) = (my * 16 * div, ((my + 1) * 16 * div).min(h * div));
+            let mut cols = vec![false; mbw];
+            let mut any = false;
+            for sy in y0..y1 {
+                let at = sy * frame.stride;
+                let (a, b) = (&self.prev[at..at + row_bytes], &frame.data[at..at + row_bytes]);
+                if a == b {
+                    continue;
+                }
+                any = true;
+                for (mx, col) in cols.iter_mut().enumerate() {
+                    if !*col {
+                        let s = mx * mb_bytes;
+                        let e = (s + mb_bytes).min(row_bytes);
+                        *col = a[s..e] != b[s..e];
+                    }
+                }
+            }
+            if any {
+                changed.extend(cols.iter().enumerate().filter(|c| *c.1).map(|(mx, _)| (my * mbw + mx) as u32));
+                rows.push(my);
+                let (s, e) = (y0 * frame.stride, y1 * frame.stride);
+                self.prev[s..e].copy_from_slice(&frame.data[s..e]);
+            }
+        }
+        if rows.len() * 4 > mbh {
+            // Much of the picture: all of it, in parallel.
+            to_i420(frame, div, self.out, &mut self.y, &mut self.u, &mut self.v);
+        } else {
+            let cw = w / 2;
+            for my in rows {
+                let (c0, c1) = (my * 8, ((my + 1) * 8).min(h / 2));
+                if c0 >= c1 {
+                    continue;
+                }
+                let chroma = Chroma::Planar(&mut self.u[c0 * cw..c1 * cw], &mut self.v[c0 * cw..c1 * cw]);
+                convert_band(frame, div, w, c0, &mut self.y[c0 * 2 * w..c1 * 2 * w], chroma);
+            }
+        }
+        Some(changed)
     }
 
     /// OpenH264 encodes slices in parallel, but the crate always asks for one slice, so
@@ -169,6 +283,36 @@ impl Encoder {
             }
         }
     }
+}
+
+/// The union of two ascending lists.
+fn merge(a: &[u32], b: &[u32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(a.len() + b.len());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() || j < b.len() {
+        let next = match (a.get(i), b.get(j)) {
+            (Some(&x), Some(&y)) if x == y => {
+                i += 1;
+                j += 1;
+                x
+            }
+            (Some(&x), Some(&y)) if x < y => {
+                i += 1;
+                x
+            }
+            (Some(&x), None) => {
+                i += 1;
+                x
+            }
+            (_, Some(&y)) => {
+                j += 1;
+                y
+            }
+            (None, None) => unreachable!(),
+        };
+        out.push(next);
+    }
+    out
 }
 
 /// BT.601 limited range, 2x2-averaged chroma; `div` box-filters the source down.
@@ -470,6 +614,61 @@ mod tests {
                 assert!(ny == y && uv == interleaved, "{width}x{height} div {div}");
             }
         }
+    }
+
+    /// A picture with a character cell changed every step, 16 pixels further each time.
+    fn typed(base: &Frame, chars: usize) -> Frame {
+        let mut f = Frame { width: base.width, height: base.height, stride: base.stride, format: base.format, data: base.data.clone() };
+        for c in 0..chars {
+            for y in 100..112 {
+                for x in 0..8 {
+                    f.data[y * f.stride + (64 + c * 16 + x) * 4..][..3].copy_from_slice(&[(c * 40) as u8, 250, 5]);
+                }
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn small_changes_go_as_patch_frames_a_decoder_shows_exactly() {
+        let (w, h) = (640, 360);
+        let base = Frame { width: w, height: h, stride: w * 4, format: PixelFormat::Bgrx, data: [40, 60, 90, 0].repeat(w * h) };
+        let mut enc = Encoder::new(w, h, 30, 4_000_000, 1.0).unwrap();
+        enc.patcher = Some(crate::h264_patch::Patcher::new(w, h)); // Whatever GLASS_PATCH_FRAMES says.
+        let mut dec = openh264::decoder::Decoder::new().unwrap();
+        let mut patches = 0;
+        // Typing, with a change too big for a patch in the middle, and typing after it.
+        for i in 0..12 {
+            let mut frame = typed(&base, i);
+            if i >= 6 {
+                frame.data[200 * w * 4..260 * w * 4].fill(200);
+            }
+            let (data, key) = enc.encode(&frame, i == 0).unwrap().expect("output");
+            let patch = data[4] == 0x01;
+            assert_eq!(patch, i != 0 && i != 6, "picture {i}");
+            assert!(key || i != 0);
+            patches += patch as usize;
+            // OpenH264 hands a picture over at once: nothing is held back to be reordered.
+            let shown = dec.decode(&data).unwrap().unwrap_or_else(|| panic!("picture {i} isn't shown at once"));
+            use openh264::formats::YUVSource;
+            let stride = shown.strides().0;
+            if patch {
+                let at = (106, 64 + (i - 1) * 16 + 3); // Inside the newest character.
+                assert_eq!(shown.y()[at.0 * stride + at.1], enc.y[at.0 * w + at.1], "picture {i}");
+            }
+        }
+        assert_eq!(patches, 10);
+    }
+
+    #[test]
+    fn the_same_picture_again_is_sharpened_not_skipped() {
+        let mut enc = Encoder::new(640, 360, 30, 300_000, 1.0).unwrap();
+        let mut frame = busy_frame(640, 360, PixelFormat::Bgrx);
+        frame.stride = 640 * 4;
+        frame.data.truncate(640 * 360 * 4);
+        enc.encode(&frame, true).unwrap();
+        let (data, _) = enc.encode(&frame, false).unwrap().expect("a refinement");
+        assert_ne!(data[4], 0x01, "OpenH264's own");
     }
 
     #[test]

@@ -27,6 +27,7 @@ mod grants;
 // Only the Linux GPU encoders (va_encode) use it.
 #[cfg(target_os = "linux")]
 mod h264_vui;
+mod h264_patch;
 mod gamepad;
 mod ipc;
 mod keys;
@@ -75,6 +76,9 @@ mod screens;
 mod server;
 mod setup;
 mod soft_encode;
+// (It reads its CPU time with getrusage.)
+#[cfg(all(test, unix))]
+mod perf_bench;
 mod status;
 mod support;
 mod tailscale;

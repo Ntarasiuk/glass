@@ -16,6 +16,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Every computer
 
+- **Typing on a computer without a hardware video encoder is quicker** (most Linux computers). A small change took a whole picture's work, about 40 ms at 1080p; now 4–7 ms. `GLASS_PATCH_FRAMES=0` turns it off. Thanks to Danijel Dedic.
 - **A lost packet no longer stalls sound and the other displays while the computer restarts a capture** (a resize, another display, Sharp text).
 
 ### Viewer
