@@ -213,7 +213,7 @@ NSPasteboard, files ◀─▶ control + file streams ◀────────
 |---|---|
 | [`crates/glass-host`](crates/glass-host) | The `glass` binary: WebTransport/HTTPS server, sessions, files, setup. Platform code in `src/macos/` and `src/linux/`. |
 | [`crates/glass-proto`](crates/glass-proto) | Wire format, mirrored in `web/proto.js`. |
-| [`web`](web) | Browser client. Plain JS, no build step. |
+| [`web`](web) | Browser client. Plain JS, no build step (glassdesk.dev/app bundles it: `site/viewer.mjs`). |
 | [`site`](site) | glassdesk.dev: a Cloudflare Worker with D1, plus the WebRTC introducer (a Durable Object). |
 
 ## Security and privacy
@@ -258,7 +258,7 @@ scripts/linux/build.sh [test]               # Linux x86_64 build/tests in an Arc
 cd site && npm install && npm run dev       # site locally (wrangler dev)
 ```
 
-`glass --test` runs the host with fakes: two 640×360 test-pattern displays, recorded input, an in-memory clipboard and `/test/*` hooks to drop or corrupt frames. It never touches your real screen, so the Playwright suite in `tests/e2e` (real Chrome) covers connection, auth, input, touch, keyboard modes, clipboard, files, audio, display layouts, loss and corruption recovery, reconnects, machine switching and updates. It runs locally only (`scripts/test.sh e2e`), not in CI.
+`glass --test` runs the host with fakes: two 640×360 test-pattern displays, recorded input, an in-memory clipboard and `/test/*` hooks to drop or corrupt frames. It never touches your real screen, so the Playwright suite in `tests/e2e` (real Chrome) covers connection, auth, input, touch, keyboard modes, clipboard, files, audio, display layouts, loss and corruption recovery, reconnects, machine switching and updates. CI runs it on Linux; `scripts/test.sh e2e` runs it here.
 
 ## Contributing
 

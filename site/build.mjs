@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 // Generates the docs in every format from docs.md (the single source), and copies the
 // latest release into public/. Run before `wrangler deploy` (npm run deploy does).
 
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { marked } from 'marked';
 import { HOST_PAGES } from './platforms.mjs';
+import { buildViewer } from './viewer.mjs';
 
 // Headings get ids (`## Connecting` → #connecting), so passages can be linked and quoted.
 marked.use({
@@ -456,8 +457,7 @@ ${pages.map(([path, src]) => `  <url><loc>${SITE}${path}</loc><lastmod>${lastMod
 );
 
 // The web client, for remote access from anywhere (glassdesk.dev/app/#r=…).
-rmSync('public/app', { recursive: true, force: true });
-cpSync('../web', 'public/app', { recursive: true });
+await buildViewer('../web', 'public/app');
 
 // Releases: ../dist (scripts/package.sh, or the signed CI build fetched from GitHub when dist
 // lacks this version). "latest" is always this Cargo.toml version, so the installer can't
@@ -468,6 +468,8 @@ const PLATFORMS = ['darwin-universal', 'linux-x86_64', 'linux-aarch64'];
 // Windows ships zips (the installer's), and MSIs for managed installs; optional until
 // releases include them.
 const WINDOWS = ['windows-x86_64', 'windows-arm64'];
+// One chip's half of the Mac build, which the installer asks for; optional the same way.
+const MAC = ['darwin-arm64', 'darwin-x86_64'];
 // The Mac DMG is optional until releases include it (notarized, from release.yml).
 const archives = (p) => (p.startsWith('windows-') ? ['zip', 'msi'] : p.startsWith('darwin-') ? ['tar.gz', 'dmg'] : ['tar.gz']);
 const missing = () => PLATFORMS.some((p) => !existsSync(`${dist}/glass-${version}-${p}.tar.gz`));
@@ -491,7 +493,7 @@ if (existsSync(dist)) {
   }
 }
 // The installer verifies each platform's "latest" tarball against this checksum.
-for (const p of [...PLATFORMS, ...WINDOWS]) {
+for (const p of [...PLATFORMS, ...MAC, ...WINDOWS]) {
   for (const ext of archives(p)) {
     const release = `${dist}/glass-${version}-${p}.${ext}`;
     const f = `glass-latest-${p}.${ext}`;

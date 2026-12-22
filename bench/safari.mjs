@@ -11,7 +11,8 @@ for (let r = 0; r < Number(runs); r++) {
   await host.start(60);
   const link = LINKS[linkName];
   const shaper = await shape({ shaper: 'user' }, link, host.wt);
-  // A small proxy: Safari can't be given a page route, so rewrite config.json's wtPort here.
+  // A small proxy: Safari can't be given a page route, so rewrite the config's wtPort here
+  // (config.json, and the page's copy of it).
   const srv = http.createServer(async (q, a) => {
     const chunks = []; for await (const c of q) chunks.push(c);
     const res = await fetch(host.base + q.url, { method: q.method, headers: { 'content-type': q.headers['content-type'] ?? 'text/plain' }, body: chunks.length ? Buffer.concat(chunks) : undefined });
@@ -19,7 +20,8 @@ for (let r = 0; r < Number(runs); r++) {
     const headers = Object.fromEntries(res.headers); delete headers['content-encoding']; delete headers['content-length'];
     if (q.url.startsWith('/config.json') && shaper.port) body = Buffer.from(JSON.stringify({ ...JSON.parse(body), wtPort: shaper.port }));
     if ((headers['content-type'] ?? '').includes('text/html')) {
-      body = Buffer.from(body.toString().replace('<head>', `<head><script>Object.defineProperty(document,'visibilityState',{get:()=>'visible'});Object.defineProperty(document,'hidden',{get:()=>false});</script>`));
+      const page = shaper.port ? body.toString().replace(/&quot;wtPort&quot;:\d+/, `&quot;wtPort&quot;:${shaper.port}`) : body.toString();
+      body = Buffer.from(page.replace('<head>', `<head><script>Object.defineProperty(document,'visibilityState',{get:()=>'visible'});Object.defineProperty(document,'hidden',{get:()=>false});</script>`));
     }
     a.writeHead(res.status, headers); a.end(body);
   });

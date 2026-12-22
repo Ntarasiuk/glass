@@ -38,12 +38,7 @@ async function session(browser, workload, linkName, use, { phone = false } = {})
       // As an iPhone: a hidden page pauses video at once (others wait a minute).
       if (isPhone) Object.defineProperty(navigator, 'userAgent', { get: () => 'iPhone (bench)' });
     }, phone);
-    if (shaper.port) {
-      await page.route('**/config.json', async (route) => {
-        const r = await route.fetch();
-        route.fulfill({ response: r, json: { ...(await r.json()), wtPort: shaper.port } });
-      });
-    }
+    if (shaper.port) await page.addInitScript((port) => localStorage.setItem('glass.wtPort', port), shaper.port);
     await page.goto(`${host.base}/#t=${host.token}`);
     await page.waitForFunction(() => window.glassBench?.some((s) => s.unique > 0), null, { timeout: 45_000 });
     return await use({ page, host, samples, started });

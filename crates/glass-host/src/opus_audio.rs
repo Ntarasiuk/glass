@@ -40,6 +40,14 @@ const GAP: Duration = Duration::from_millis(50);
 
 /// Sessions whose viewer takes Opus with audio on. The encoder idles while there are none.
 static LISTENERS: AtomicUsize = AtomicUsize::new(0);
+/// Sessions with audio on, in either format.
+static TAPS_ON: AtomicUsize = AtomicUsize::new(0);
+
+/// Some viewer has audio on: without one, captured sound needn't be converted or sent round.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn wanted() -> bool {
+    TAPS_ON.load(Ordering::Relaxed) > 0
+}
 
 /// Starts the encoder: reads PCM packets from `packets` and sends Opus packets back into it.
 pub fn start(packets: AudioPackets) {
@@ -172,17 +180,18 @@ pub struct AudioTap {
     /// The datagram kind to forward (0: none), read for every packet.
     kind: AtomicU8,
     listeners: &'static AtomicUsize,
+    on: &'static AtomicUsize,
 }
 
 impl Default for AudioTap {
     fn default() -> Self {
-        Self::with_counter(&LISTENERS)
+        Self::with_counters(&LISTENERS, &TAPS_ON)
     }
 }
 
 impl AudioTap {
-    fn with_counter(listeners: &'static AtomicUsize) -> Self {
-        Self { state: std::sync::Mutex::new((false, false)), kind: AtomicU8::new(0), listeners }
+    fn with_counters(listeners: &'static AtomicUsize, on: &'static AtomicUsize) -> Self {
+        Self { state: std::sync::Mutex::new((false, false)), kind: AtomicU8::new(0), listeners, on }
     }
 
     /// Start or stop sending audio.
@@ -199,15 +208,17 @@ impl AudioTap {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let before = *state;
         change(&mut state);
-        match (before.0 && before.1, state.0 && state.1) {
+        let count = |counter: &AtomicUsize, was: bool, is: bool| match (was, is) {
             (false, true) => {
-                self.listeners.fetch_add(1, Ordering::Relaxed);
+                counter.fetch_add(1, Ordering::Relaxed);
             }
             (true, false) => {
-                self.listeners.fetch_sub(1, Ordering::Relaxed);
+                counter.fetch_sub(1, Ordering::Relaxed);
             }
             _ => {}
-        }
+        };
+        count(self.listeners, before.0 && before.1, state.0 && state.1);
+        count(self.on, before.0, state.0);
         let kind = match *state {
             (false, _) => 0,
             (true, false) => KIND_AUDIO,
@@ -325,19 +336,22 @@ mod tests {
     #[test]
     fn taps_pick_a_kind_and_count_opus_listeners() {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
+        static ON: AtomicUsize = AtomicUsize::new(0);
         let pcm = audio_packet(0, 0, 2, &[0; 4]);
         let opus = opus_packet(0, 0, 2, &[0xFC]);
-        let a = AudioTap::with_counter(&COUNT);
+        let a = AudioTap::with_counters(&COUNT, &ON);
         assert!(!a.wants(&pcm) && !a.wants(&opus), "off until turned on");
         a.set_on(true);
         assert!(a.wants(&pcm) && !a.wants(&opus), "PCM by default");
         assert_eq!(COUNT.load(Ordering::Relaxed), 0);
+        assert_eq!(ON.load(Ordering::Relaxed), 1, "PCM counts as audio on");
         a.set_opus(true);
         assert!(!a.wants(&pcm) && a.wants(&opus));
         assert_eq!(COUNT.load(Ordering::Relaxed), 1);
-        let b = AudioTap::with_counter(&COUNT);
+        let b = AudioTap::with_counters(&COUNT, &ON);
         b.set_opus(true);
         assert_eq!(COUNT.load(Ordering::Relaxed), 1, "Opus but audio off: not listening");
+        assert_eq!(ON.load(Ordering::Relaxed), 1);
         b.set_on(true);
         b.set_on(true);
         assert_eq!(COUNT.load(Ordering::Relaxed), 2);

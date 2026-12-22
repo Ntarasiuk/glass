@@ -77,10 +77,26 @@ export function createAnnotator({ screens, send }) {
   let rects;
   const invalidate = () => {
     rects = undefined;
+    // Nothing drawn: every pinch and pan comes through here, so no layout and no drawing.
+    if (!enabled && !strokes.size) return;
     sizeOverlay();
     schedule();
   };
   new ResizeObserver(invalidate).observe(screens);
+
+  /** Shows the overlay, at the window's size. */
+  function wake() {
+    if (!overlay.hidden) return;
+    overlay.hidden = false;
+    sizeOverlay();
+  }
+
+  /** Nothing drawn and not drawing: a screen-sized canvas over the video costs memory and a
+   * blend for every frame, so it goes until it's needed. */
+  function rest() {
+    overlay.hidden = true;
+    overlay.width = overlay.height = 1;
+  }
 
   function sizeOverlay() {
     dpr = devicePixelRatio || 1;
@@ -144,6 +160,7 @@ export function createAnnotator({ screens, send }) {
     ctx.globalAlpha = 1;
     // Keep animating while anything is still fading.
     if (strokes.size) schedule();
+    else if (!enabled) rest();
   }
 
   function add(sender, { id, stream, color: c, points }) {
@@ -158,6 +175,7 @@ export function createAnnotator({ screens, send }) {
       if (Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])) s.points.push([p[0], p[1]]);
     }
     s.updated = performance.now();
+    wake();
     schedule();
   }
 
@@ -221,13 +239,17 @@ export function createAnnotator({ screens, send }) {
   function setEnabled(on) {
     if (enabled === on) return;
     enabled = on;
-    if (!on) end();
+    if (on) wake();
+    else {
+      end();
+      schedule();
+    }
     overlay.classList.toggle('drawing', on);
     palette.classList.toggle('hidden', !on);
     onChange(on);
   }
 
-  sizeOverlay();
+  rest();
   return {
     get enabled() {
       return enabled;

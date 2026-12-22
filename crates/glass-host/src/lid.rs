@@ -466,8 +466,13 @@ pub fn watch() {
         let mut restoring = false;
         loop {
             let want = crate::settings::load().lid_awake && parse_on_power(&pmset(&["-g", "batt"]));
-            let off = parse_sleep_disabled(&pmset(&["-g"]));
             let ours = marker().exists();
+            // Off, and nothing of ours to undo: no need to run pmset every few seconds.
+            if !want && !ours {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                continue;
+            }
+            let off = parse_sleep_disabled(&pmset(&["-g"]));
             if (want || ours) && !restoring {
                 restoring = true;
                 restore_when_host_ends();

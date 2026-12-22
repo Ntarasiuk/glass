@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -40,7 +40,7 @@ esac
 exit 0
 `;
 
-function update(mode, { loaded = true } = {}) {
+function update(mode, { loaded = true, wontRun = false, chips = ['universal'], uname = 'arm64', arm64 = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'glass-install-'));
   try {
     const sh = (path, body) => { writeFileSync(path, body); chmodSync(path, 0o755); };
@@ -48,13 +48,17 @@ function update(mode, { loaded = true } = {}) {
     const [home, bin, fake, rel] = ['home', 'bin', 'fake', 'site/releases'].map((d) => join(dir, d));
     for (const d of [join(home, '.glass/bin'), join(home, 'Library/LaunchAgents'), bin, fake, rel, join(dir, 'glass/bin')]) mkdirSync(d, { recursive: true });
     sh(join(home, '.glass/bin/glass'), glass('1.0.0'));
-    sh(join(dir, 'glass/bin/glass'), glass('1.1.0'));
+    sh(join(dir, 'glass/bin/glass'), wontRun ? '#!/bin/sh\necho "libpipewire-0.3.so.0: cannot open shared object file" >&2\nexit 127\n' : glass('1.1.0'));
     writeFileSync(join(home, 'Library/LaunchAgents/dev.glassdesk.host.plist'), '');
-    const tar = join(rel, 'glass-latest-darwin-universal.tar.gz');
-    execFileSync('tar', ['-czf', tar, '-C', dir, 'glass']);
-    writeFileSync(`${tar}.sha256`, `${createHash('sha256').update(readFileSync(tar)).digest('hex')}  x\n`);
+    for (const chip of chips) {
+      const tar = join(rel, `glass-latest-darwin-${chip}.tar.gz`);
+      writeFileSync(join(dir, 'glass/chip'), chip);
+      execFileSync('tar', ['-czf', tar, '-C', dir, 'glass']);
+      writeFileSync(`${tar}.sha256`, `${createHash('sha256').update(readFileSync(tar)).digest('hex')}  x\n`);
+    }
     sh(join(bin, 'launchctl'), LAUNCHCTL);
-    sh(join(bin, 'uname'), '#!/bin/sh\n[ "$1" = -m ] && echo arm64 || echo Darwin\n');
+    sh(join(bin, 'uname'), `#!/bin/sh\n[ "$1" = -m ] && echo ${uname} || echo Darwin\n`);
+    sh(join(bin, 'sysctl'), arm64 ? '#!/bin/sh\necho 1\n' : '#!/bin/sh\necho "unknown oid" >&2\nexit 1\n');
     sh(join(bin, 'sw_vers'), '#!/bin/sh\necho 15.0\n');
     sh(join(bin, 'sleep'), '#!/bin/sh\n');
     if (loaded) { writeFileSync(join(fake, 'loaded'), ''); writeFileSync(join(fake, 'pid'), '100\n'); }
@@ -62,7 +66,8 @@ function update(mode, { loaded = true } = {}) {
       encoding: 'utf8',
       env: { HOME: home, SHELL: '/bin/zsh', PATH: `${bin}:${process.env.PATH}`, GLASS_BASE: pathToFileURL(join(dir, 'site')).href.replace(/\/$/, ''), FAKE: fake, MODE: mode },
     });
-    return { code: r.status, out: r.stdout + r.stderr, calls: readFileSync(join(fake, 'calls'), 'utf8').split('\n') };
+    const calls = existsSync(join(fake, 'calls')) ? readFileSync(join(fake, 'calls'), 'utf8').split('\n') : [];
+    return { code: r.status, out: r.stdout + r.stderr, calls, installed: spawnSync(join(home, '.glass/bin/glass'), ['--version'], { encoding: 'utf8' }).stdout.trim(), chip: existsSync(join(home, '.glass/chip')) ? readFileSync(join(home, '.glass/chip'), 'utf8') : undefined };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -126,3 +131,24 @@ for (const works of [true, false]) {
     }
   });
 }
+
+test('a new version that can\'t start here leaves the one that works alone', { skip }, () => {
+  const { code, out, calls, installed } = update('ok', { wontRun: true });
+  assert.equal(code, 1, out);
+  assert.match(out, /libpipewire-0\.3\.so\.0[\s\S]*nothing was changed: you still have 1\.0\.0/);
+  assert.equal(installed, 'glass 1.0.0');
+  assert.deepEqual(calls, [], 'the service is left running');
+});
+
+test('a Mac downloads the build for its own chip, also when Rosetta hides it', { skip }, () => {
+  const chips = ['universal', 'arm64', 'x86_64'];
+  assert.equal(update('ok', { chips }).chip, 'arm64');
+  assert.equal(update('ok', { chips, uname: 'x86_64' }).chip, 'arm64');
+  assert.equal(update('ok', { chips, uname: 'x86_64', arm64: false }).chip, 'x86_64');
+});
+
+test('a release without one build per chip installs the universal one', { skip }, () => {
+  const { code, chip, out } = update('ok', { chips: ['universal'] });
+  assert.equal(code, 0, out);
+  assert.equal(chip, 'universal');
+});

@@ -621,6 +621,51 @@ mod tests {
         image
     }
 
+    /// A change right after a refinement of the still picture before it, at a low rate, where
+    /// frames are far apart (macos/capture.rs, `Pace`). Hardware only, no screen capture:
+    /// `cargo test -p glass-host vt_takes_a_change -- --ignored --nocapture`
+    #[test]
+    #[ignore = "real VideoToolbox: run by hand"]
+    fn vt_takes_a_change_right_after_a_refinement() {
+        use std::sync::Mutex;
+        for (bps, fps) in [(4_000_000u32, 30u32), (2_400_000, 15)] {
+            let out = Arc::new(Mutex::new(Vec::<(u64, bool, usize)>::new()));
+            let o = out.clone();
+            let enc = Encoder::new(
+                2560, 1440, 60, bps as i32, false, false, false,
+                Arc::new(AtomicBool::new(true)),
+                Arc::new(move |f: EncodedFrame| o.lock().unwrap().push((f.capture_us, f.refresh, f.data.len()))),
+            )
+            .unwrap();
+            set_rate(&enc.session, bps);
+            enc.set(unsafe { kVTCompressionPropertyKey_ExpectedFrameRate }, fps as i32, "frame rate");
+            let start = std::time::Instant::now();
+            let send = |picture: &CVImageBuffer, us: u64, refresh: bool| {
+                let due = start + std::time::Duration::from_micros(us);
+                std::thread::sleep(due.saturating_duration_since(std::time::Instant::now()));
+                enc.encode(picture, unsafe { CMTime::new(us as i64, 1_000_000) }, us, refresh);
+            };
+            // Ten changes 300 ms apart; each is refined 100, 183 and 266 ms after it, and the
+            // next change comes 1 µs after a last refinement.
+            let mut changes = Vec::new();
+            for i in 0..10u64 {
+                let picture = test_picture(2560, 1440, i as usize);
+                let us = 1_000 + i * 300_000;
+                send(&picture, us, false);
+                changes.push(us);
+                for after in [100_000, 183_000, 299_999] {
+                    send(&picture, us + after, true);
+                }
+            }
+            unsafe { enc.session.complete_frames(kCMTimeInvalid) };
+            let out = out.lock().unwrap();
+            let got: Vec<_> = changes.iter().map(|us| out.iter().find(|f| f.0 == *us && !f.1).map(|f| f.2)).collect();
+            println!("{bps} {fps}: {}/40 frames out; changes: {got:?}", out.len());
+            assert!(got.iter().all(Option::is_some), "a change was dropped");
+            assert!(out.windows(2).all(|w| w[0].0 < w[1].0), "out of order");
+        }
+    }
+
     /// What real VideoToolbox does at a bitrate: 3 s of a scrolling 2560×1440 page of text,
     /// starting on a keyframe. Hardware only, and no screen capture:
     /// `cargo test -p glass-host vt_at_low_bitrates -- --ignored --nocapture`

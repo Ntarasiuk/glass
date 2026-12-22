@@ -32,7 +32,11 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-*)
     major=$(sw_vers -productVersion | cut -d. -f1)
     [ "$major" -ge 13 ] || fail "Glass needs macOS 13 (Ventura) or newer; this Mac has $(sw_vers -productVersion)."
-    TARBALL="glass-latest-darwin-universal.tar.gz"
+    # This chip's half of the universal build. Asked of the hardware: under Rosetta (an app
+    # updating itself), uname says x86_64 on Apple silicon too.
+    arch=$(uname -m)
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || arch=arm64
+    TARBALL="glass-latest-darwin-$arch.tar.gz"
     ;;
   Linux-x86_64|Linux-aarch64|Linux-arm64)
     [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || info "Glass on Linux needs a desktop session (Wayland or X11); run setup from inside it."
@@ -52,8 +56,17 @@ trap 'rm -rf "$tmp"' EXIT
 previous=$("$PREFIX/bin/glass" --version 2>/dev/null | cut -d' ' -f2 || true)
 
 info "Downloading"
-curl -fsSL -H "X-Glass-Previous: ${previous:-none}" "$BASE/releases/$TARBALL" -o "$tmp/glass.tar.gz" || fail "Download failed. Check your connection and try again."
-curl -fsSL "$BASE/releases/$TARBALL.sha256" -o "$tmp/glass.sha256" || fail "Couldn't fetch the checksum."
+sum() { curl -fsSL --retry 3 --connect-timeout 15 "$BASE/releases/$1.sha256" -o "$tmp/glass.sha256" 2>/dev/null; }
+if ! sum "$TARBALL"; then
+  # Releases up to 0.24.3 have one Mac download for both chips.
+  case "$TARBALL" in *-darwin-*) TARBALL="glass-latest-darwin-universal.tar.gz" ;; esac
+  sum "$TARBALL" || fail "Couldn't fetch the checksum. Check your connection and try again."
+fi
+# Tens of megabytes: a bar when someone's looking, another try when the connection drops,
+# and an end to one that has stalled.
+quiet=-s
+[ ! -t 2 ] || quiet=--progress-bar
+curl -fSL "$quiet" --retry 3 --connect-timeout 15 --speed-limit 1000 --speed-time 30 -H "X-Glass-Previous: ${previous:-none}" "$BASE/releases/$TARBALL" -o "$tmp/glass.tar.gz" || fail "Download failed. Check your connection and try again."
 expected=$(cut -d' ' -f1 < "$tmp/glass.sha256")
 if command -v sha256sum >/dev/null 2>&1; then
   actual=$(sha256sum "$tmp/glass.tar.gz" | cut -d' ' -f1)
@@ -66,6 +79,15 @@ info "Installing to ~/.glass"
 tar -xzf "$tmp/glass.tar.gz" -C "$tmp"
 rm -rf "$PREFIX.new"
 mv "$tmp/glass" "$PREFIX.new"
+# Starts here? Checked before the copy that works is replaced. (Not in the temporary folder:
+# some computers don't let programs run from there.)
+if ! why=$("$PREFIX.new/bin/glass" --version 2>&1); then
+  rm -rf "$PREFIX.new"
+  printf '%s\n' "$why" >&2
+  [ "$(uname -s)" = Darwin ] || info "Glass needs glibc 2.39 or newer (Ubuntu 24.04, Fedora 40, Debian 13, Arch) and PipeWire (libpipewire-0.3)."
+  if [ -n "$previous" ]; then fail "Glass can't start on this computer, so nothing was changed: you still have $previous."; fi
+  fail "Glass can't start on this computer, so it wasn't installed."
+fi
 rm -rf "$PREFIX"
 mv "$PREFIX.new" "$PREFIX"
 
@@ -91,6 +113,7 @@ case ":$PATH:" in
       printf '\n# Added by the Glass installer\n%s\n' "$line" >> "$shell_rc"
       info "Added ~/.local/bin to your PATH in ${shell_rc##*/}"
     fi
+    info "To use the glass command, open a new terminal window"
     ;;
 esac
 

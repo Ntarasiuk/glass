@@ -42,6 +42,9 @@ pub fn install() -> Result<PathBuf> {
     Ok(app)
 }
 
+/// The executable is a script, which has no architecture for macOS to read: without
+/// `LSArchitecturePriority` it takes the app for an Intel one and runs all of it, the viewer
+/// included, under Rosetta (or asks to install Rosetta first).
 fn info_plist() -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -57,6 +60,7 @@ fn info_plist() -> String {
   <key>CFBundleShortVersionString</key><string>{v}</string>
   <key>CFBundleVersion</key><string>{v}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Your voice reaches the computer you're viewing, and the person there can talk with you.</string>
@@ -110,5 +114,14 @@ pub fn open() {
         let _ = std::process::Command::new("open").arg(app).spawn();
     } else if let Ok(exe) = std::env::current_exe() {
         let _ = std::process::Command::new(exe).arg("app").spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_app_asks_to_run_natively_on_apple_silicon() {
+        let plist = super::info_plist();
+        assert!(plist.contains("<key>LSArchitecturePriority</key><array><string>arm64</string><string>x86_64</string></array>"));
     }
 }

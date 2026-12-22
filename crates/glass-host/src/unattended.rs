@@ -11,7 +11,8 @@ use tracing::{info, warn};
 
 /// A viewer back this soon (a dropped connection, a reload) finds things as they left them.
 fn grace() -> Duration {
-    if crate::testmode::enabled() { Duration::from_millis(300) } else { Duration::from_secs(5) }
+    // In the browser tests, still longer than a reload takes on a slow CI runner.
+    if crate::testmode::enabled() { Duration::from_secs(2) } else { Duration::from_secs(5) }
 }
 
 /// The wallpaper to put back, kept on disk so a host that stopped while someone was

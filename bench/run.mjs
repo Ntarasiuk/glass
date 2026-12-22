@@ -25,6 +25,10 @@ export const LINKS = {
   lan: null,
   '10m40': { mbps: 10, rtt: 40, loss: 0 },
   '5m60': { mbps: 5, rtt: 60, loss: 0 },
+  // Wi-Fi or a good cellular link that drops a packet now and then.
+  wifi0: { mbps: 20, rtt: 40, loss: 0 },
+  wifi1: { mbps: 20, rtt: 40, loss: 1 },
+  wifi3: { mbps: 20, rtt: 40, loss: 3 },
   // Tesla-like: a car's LTE link.
   '1m150': { mbps: 1, rtt: 150, loss: 1 },
   // A phone on cellular over a tailnet (measured: 288 ms idle, 1-3 s loaded).
@@ -41,7 +45,7 @@ export const LINKS = {
   phone0: { mbps: 3, rtt: 288, loss: 1, queue: 3000 },
   phone1: { mbps: 1, rtt: 288, loss: 2, queue: 3000, jitter: 150 },
 };
-const WORKLOADS = ['anim', 'scroll', 'still', 'noise'];
+const WORKLOADS = ['anim', 'scroll', 'still', 'noise', 'typing'];
 
 function args() {
   const o = { workload: 'anim,scroll', link: Object.keys(LINKS).join(','), path: 'wt', shaper: 'user', secs: 20, warmup: 5, size: '1280x720', fps: 60, sharp: '0' };
@@ -190,13 +194,16 @@ export function summarise(seconds) {
   return {
     fps: round(mean(unique)),
     worstSecond: unique.length ? Math.min(...unique) : null,
-    latencyMs: { p50: round(quantile(lat, 0.5)), p99: round(quantile(lat, 0.99)), samples: lat.length },
+    latencyMs: { p50: round(quantile(lat, 0.5)), p90: round(quantile(lat, 0.9)), p95: round(quantile(lat, 0.95)), max: round(lat.at(-1) ?? null), over100: lat.filter((v) => v > 100).length, p99: round(quantile(lat, 0.99)), samples: lat.length },
     glassLatencyMs: round(mean(glass)),
     decodedFps: round(mean(seconds.map((s) => s.decoded))),
     mbps: round(mean(seconds.map((s) => s.mbps)), 2),
     dropped: seconds.reduce((n, s) => n + s.dropped, 0),
     badMarkers: seconds.reduce((n, s) => n + s.bad, 0),
     rttMs: round(mean(seconds.map((s) => s.rtt))),
+    // Lost fragments rebuilt from parity, and asked for again, while measuring.
+    rebuilt: (seconds.at(-1)?.rebuilt ?? 0) - (seconds[0]?.rebuilt ?? 0),
+    nacks: (seconds.at(-1)?.nacks ?? 0) - (seconds[0]?.nacks ?? 0),
     // Each second's unique frames and worst latency (--json), to tell a steady tail from spikes.
     perSecond: seconds.map((s) => [s.unique, s.lat.length ? Math.max(...s.lat) : null]),
   };
@@ -230,25 +237,20 @@ async function run(o, browser, introducer, workload, linkName) {
     const page = await context.newPage();
     await page.addInitScript((o) => {
       localStorage.setItem('glass.bench', '1');
+      // Userspace shaping: the viewer connects to the shaper instead of the host.
+      if (o.wtPort) localStorage.setItem('glass.wtPort', String(o.wtPort));
       // Over 60: the page says its screen is that fast (headless Chrome animates at 60), so
       // the host sends what --fps allows.
       if (o.fps > 60) localStorage.setItem('glass.refreshHz', String(o.fps));
       if (o.sharp) localStorage.setItem('glass.sharp', '1'); // capture restarts for it
       if (o.rtc) sessionStorage.setItem('glass.rtp', '0'); // video over the data channel
-    }, { rtc: o.path === 'rtc', sharp: o.sharp === '1', fps: o.fps });
+    }, { rtc: o.path === 'rtc', sharp: o.sharp === '1', fps: o.fps, wtPort: o.path === 'rtc' ? undefined : shaper.port });
     let url;
     if (o.path === 'rtc') {
       for (let i = 0; i < 100 && !host.cli('status', '--json').includes('"running":true'); i++) await sleep(100);
       url = JSON.parse(host.cli('link', '--anywhere', '--json')).url;
     } else {
       url = `${host.base}/#t=${host.token}`;
-      // Userspace shaping: point the viewer at the shaper instead of the host.
-      if (shaper.port) {
-        await page.route('**/config.json', async (route) => {
-          const r = await route.fetch();
-          route.fulfill({ response: r, json: { ...(await r.json()), wtPort: shaper.port } });
-        });
-      }
     }
     const started = Date.now();
     await page.goto(url);

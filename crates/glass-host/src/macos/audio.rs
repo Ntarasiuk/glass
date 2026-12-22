@@ -37,6 +37,13 @@ impl Packetizer {
     }
 
     pub fn push(&mut self, sample: &CMSampleBuffer) {
+        // ScreenCaptureKit sends sound (or silence) the whole time it captures; most viewers
+        // have audio off. (In a call the microphone is mixed in here, so it carries on.)
+        if !crate::opus_audio::wanted() && !crate::voice::active() {
+            self.pending.clear();
+            self.last = Some(std::time::Instant::now());
+            return;
+        }
         let Some(pcm) = (unsafe { to_interleaved_s16(sample) }) else {
             return;
         };

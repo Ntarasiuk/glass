@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use std::path::PathBuf;
 
-use glass_proto::{CursorPos, InputEvent, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_CURSOR, KIND_KEYFRAME_REQUEST, KIND_NACK, KIND_PING, KIND_PONG, KIND_VIDEO, MAX_STREAMS, VideoHeader};
+use glass_proto::{CursorPos, InputEvent, KIND_PARITY, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_CURSOR, KIND_KEYFRAME_REQUEST, KIND_NACK, KIND_PING, KIND_PONG, KIND_VIDEO, MAX_STREAMS, VideoHeader};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use wtransport::tls::Sha256Digest;
@@ -443,7 +443,7 @@ impl Target {
 }
 
 pub fn codecs() -> Vec<&'static str> {
-    let mut codecs = vec!["h264", "opus"];
+    let mut codecs = vec!["h264", "opus", "fec"];
     #[cfg(target_os = "macos")]
     if super::decode::hevc_supported() {
         codecs.push("hevc");
@@ -551,6 +551,8 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
     let mut input = conn.open_uni().await?;
     input.write_all(&[crate::control::STREAM_INPUT]).await?;
     // Files, clipboard images and lossless pictures come on streams of their own.
+    // (Those of a session before this one went by that host's clock.)
+    *viewer.lossless.lock().unwrap() = Default::default();
     let incoming = Abort(tokio::spawn(accept_streams(conn.clone(), viewer.clone())));
 
     let clock = Instant::now();
@@ -710,6 +712,11 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         viewer.live.lock().unwrap().bytes += dgram.len() as u64;
                         pipe.asm.on_fragment(&h, &dgram, now);
                     }
+                    Some(KIND_PARITY) => {
+                        let Some(pipe) = dgram.get(1).and_then(|b| pipes.get_mut((b >> 4) as usize)) else { continue };
+                        viewer.live.lock().unwrap().bytes += dgram.len() as u64;
+                        pipe.asm.on_parity(&dgram, now);
+                    }
                     Some(KIND_PONG) if dgram.len() >= 24 => {
                         let sent = f64::from_le_bytes(dgram[8..16].try_into().unwrap());
                         let host_us = u64::from_le_bytes(dgram[16..24].try_into().unwrap());
@@ -819,6 +826,9 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             _ = pinger.tick() => {
                 step("tick");
                 ping(&conn);
+                if viewer.lossless_reset.swap(false, Ordering::Relaxed) {
+                    write_json(&mut send, &json!({ "t": "losslessReset" })).await?;
+                }
                 viewer.live.lock().unwrap().dropped = pipes.iter().map(|p| p.asm.dropped).sum();
                 viewer.tick_stats();
             }
@@ -839,10 +849,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             for f in frames {
                 // A picture that really changed takes sharp-text pictures off.
                 if !f.refresh {
-                    let mut ll = viewer.lossless.lock().unwrap();
-                    if ll.iter().any(|l| l.stream == s && l.capture_us < f.capture_us) {
-                        ll.retain(|l| l.stream != s || l.capture_us >= f.capture_us);
-                    }
+                    viewer.lossless.lock().unwrap().changed(s, f.capture_us);
                 }
                 let ok = decode(&mut pipe.decoder, s, &f, &conn, viewer, &sync, clock);
                 if !ok {
@@ -928,16 +935,9 @@ async fn accept_streams(conn: Conn, viewer: Arc<Viewer>) {
                             capture_us: header["capture_us"].as_u64().unwrap_or(0),
                             png: Arc::new(png),
                         };
-                        let mut ll = viewer.lossless.lock().unwrap();
-                        // A whole picture replaces what was there; parts stack on top.
-                        if l.x == 0 && l.y == 0 && l.w == l.fw && l.h == l.fh {
-                            ll.retain(|o| o.stream != l.stream);
+                        if l.stream < MAX_STREAMS && viewer.lossless.lock().unwrap().add(l, n("parts") as usize) == super::sharp::Added::Reset {
+                            viewer.lossless_reset.store(true, Ordering::Relaxed);
                         }
-                        ll.push(l);
-                        if ll.len() > 32 {
-                            ll.remove(0);
-                        }
-                        drop(ll);
                         viewer.wake();
                         Ok(())
                     }

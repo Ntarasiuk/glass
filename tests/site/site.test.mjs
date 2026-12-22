@@ -56,10 +56,43 @@ test('browsers get the landing page with structured data', async () => {
   assert.match(html, /curl -fsSL glassdesk\.dev \| sh/);
 });
 
+test('the page that lists someone\'s computers carries no analytics, as the docs say', async () => {
+  const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15';
+  assert.match(await (await get('/docs', BROWSER)).text(), /window\.agentlens/);
+  const page = await get('/computers', BROWSER);
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(await page.text(), /window\.agentlens|__ale/);
+});
+
+test('the remote-access client starts from a few files a browser keeps for good', async () => {
+  const html = await (await get('/app/')).text();
+  const files = [...html.matchAll(/(?:src|href)="(v\/\d+\/[\w.]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(files.map((f) => f.split('/').at(-1)))].sort(), ['boot.js', 'main.js', 'worker.js']);
+  assert.doesNotMatch(html, /src="(?!v\/)[^"]*\.js"/);
+  for (const f of files) {
+    const res = await get(`/app/${f}`);
+    assert.equal(res.status, 200, f);
+    assert.match(res.headers.get('cache-control'), /immutable/, f);
+  }
+  // What it loads later is at its plain address, which the next deploy still has.
+  const main = await (await get(`/app/${files.find((f) => f.endsWith('main.js'))}`)).text();
+  const later = [...main.matchAll(/"\.\.\/\.\.\/([\w./-]+)"/g)].map((m) => m[1]).sort();
+  assert.deepEqual(later, ['audio-worklet.js', 'mic-worklet.js', 'vendor/addon-fit.mjs', 'vendor/xterm.mjs']);
+  for (const f of later) {
+    const res = await get(`/app/${f}`);
+    assert.equal(res.status, 200, f);
+    assert.doesNotMatch(res.headers.get('cache-control') ?? '', /immutable/, f);
+  }
+  // An address that isn't there isn't kept.
+  const gone = await get('/app/v/1/main.js');
+  assert.doesNotMatch(gone.headers.get('cache-control') ?? '', /immutable/);
+  assert.notEqual(gone.status, 200);
+});
+
 test('the remote-access client is served at /app/, where its relative URLs resolve', async () => {
   const res = await get('/app/');
   assert.equal(res.status, 200);
-  assert.match(await res.text(), /src="main\.js"/);
+  assert.match(await res.text(), /src="v\/\d+\/main\.js"/);
   assert.equal((await get('/app/main.js')).status, 200);
   const bare = await get('/app');
   assert.equal(bare.status, 301);

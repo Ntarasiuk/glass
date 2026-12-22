@@ -450,7 +450,6 @@ pub async fn pump(outs: Vec<VideoOut>, target: Arc<AtomicU64>, mut viewer: Viewe
         // Keyframe requests (PLI/FIR) arrive on the track's own event stream.
         let track = out.track.clone();
         let stream = out.index as u8;
-        let video = shared.video.clone();
         tokio::spawn(async move {
             let mut last = None::<Instant>;
             while let Some(ev) = track.poll().await {
@@ -459,14 +458,14 @@ pub async fn pump(outs: Vec<VideoOut>, target: Arc<AtomicU64>, mut viewer: Viewe
                 {
                     last = Some(Instant::now());
                     debug!("remote video: keyframe requested for display {stream}");
-                    video.request_keyframe(Some(stream));
+                    crate::server::request_keyframe_soon(Some(stream));
                 }
             }
         });
         tracks.push((out, pt, None::<u32>));
     }
     // Frames already in flight began before this viewer: start each display on a keyframe.
-    shared.video.request_keyframe(None);
+    crate::server::request_keyframe_soon(None);
     let mut started = [false; MAX_TRACKS];
     let mut last_capture = [None::<u64>; MAX_TRACKS];
     let mut changes = [0u32; MAX_TRACKS];
@@ -483,7 +482,7 @@ pub async fn pump(outs: Vec<VideoOut>, target: Arc<AtomicU64>, mut viewer: Viewe
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         // Skipped frames break the reference chain: restart on keyframes.
                         started = [false; MAX_TRACKS];
-                        shared.video.request_keyframe(None);
+                        crate::server::request_keyframe_soon(None);
                         continue;
                     }
                     Err(broadcast::error::RecvError::Closed) => return Ok(()),
@@ -557,7 +556,7 @@ pub async fn pump(outs: Vec<VideoOut>, target: Arc<AtomicU64>, mut viewer: Viewe
             changed = viewer.watching.changed() => {
                 if changed.is_err() { return Ok(()) }
                 if *viewer.watching.borrow() {
-                    shared.video.request_keyframe(None);
+                    crate::server::request_keyframe_soon(None);
                 }
             }
         }

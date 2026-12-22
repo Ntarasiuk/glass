@@ -19,6 +19,11 @@ running Glass for real.
   - `still`: the page unchanged, as a desktop mostly is: a keyframe when asked, a few
     refreshes after it, then nothing.
   - `noise`: blocks of noise changing every frame, more than any bitrate carries.
+  - `typing`: the still page with one small change five times a second and nothing in
+    between: a lost frame has nothing right behind it to show the loss.
+  - `GLASS_TEST_HOLD=1` holds a new frame back while a viewer's link is full, as real
+    capture does (off by default: the workloads otherwise draw at a fixed rate).
+  - `GLASS_FEC=0` turns parity off for a host, to compare a lossy link with and without it.
   - `GLASS_TEST_SIZE=WxH` sets the displays' size (default for the bench: 1280×720).
 - **Reader.** With `localStorage['glass.bench'] = '1'`, the viewer's worker hands each
   decoded `VideoFrame` of the first stream to `web/bench.js` before closing it. It reads

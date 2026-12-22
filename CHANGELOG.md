@@ -9,14 +9,45 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **Chat with Codex in the viewer.** As with Claude Code: if the computer has Codex signed in with ChatGPT, chat with it from the toolbar. It runs there on your ChatGPT plan, can see and use the screen, and asks before it acts. With both installed, you choose for each chat. Without the `codex` command, a Mac uses the one inside the ChatGPT app.
 - **Add Glass to Codex in one click**, in the Glass app under AI agents, or with `codex mcp add glass -- glass mcp`.
 
-### Setup
+### Mac
 
-- **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
-- **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
+- **The Glass app runs natively on Apple silicon.** macOS took it for an Intel app and ran all of it under Rosetta, the viewer included. The next update fixes the installed app.
+- **Typing over a slow link is quicker to show.** While the picture was sharpening after a change, the next change could wait up to one frame for it: 33 ms at 30 fps, 67 ms at 15.
+- **Less work while nobody listens.** The computer's sound is only processed while a viewer has it on, and Glass no longer runs `pmset` every five seconds when Stay awake with the lid closed is off.
 
 ### Linux
 
 - **Runs without systemd.** On MX Linux with SysVinit, Void, Artix and the like, `glass setup` stopped at the background service. Glass now starts with your desktop there, and starts again if it fails. Run `glass setup` in the desktop session.
+
+### Every computer
+
+- **A lost packet rarely shows any more.** Each frame carries a little extra that rebuilds a lost piece at once, instead of asking the computer to send it again: scrolling over a link that loses 1% of its packets, frames late by more than 50 ms went from 15% to under 1% in our simulation. Large frames only carry it for 30 seconds after a loss. `GLASS_FEC=0` turns it off. Thanks to ddedic.
+- **What you typed no longer stays invisible until the next key.** When the last picture before a pause was lost whole, nothing showed it was missing. On a real Linux desktop with 2% of packets lost, about one key in 50 did that; now none in 960.
+- **Sharp text sends only what changed.** A clock and a caret on opposite sides of the screen re-sent most of it: 1.6 MB on a 5K display, now under 1 kB. In the Glass app, the whole screen stays sharp after a change, not just the part that changed. Thanks to ddedic.
+- **Typing on a computer without a hardware video encoder is quicker** (most Linux computers). A small change took a whole picture's work, about 40 ms at 1080p; now 4–7 ms. `GLASS_PATCH_FRAMES=0` turns it off. Thanks to ddedic.
+- **A lost packet no longer stalls sound and the other displays while the computer restarts a capture** (a resize, another display, Sharp text).
+
+### Viewer
+
+- **Glass opens much faster the second time.** Your browser keeps the viewer's files until they change: on a link with a 150 ms round trip, opening it again went from 4.3 s to 0.3 s, and the first time from 4.5 s to 3.6 s with half the download. Thanks to ddedic.
+- **It connects while the page is still loading**, and the first picture comes one round trip sooner. Thanks to ddedic.
+- **Long sessions no longer use more and more memory.** The viewer kept a little of every packet for as long as it was connected.
+- **Your microphone works when this device's speakers don't.** Chrome stopped it after a second if the sound output was stuck.
+- **Lighter on phones and tablets.** The drawing layer is only over the picture while someone draws.
+
+### Setup and updates
+
+- **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.
+- **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
+- **An update that couldn't be downloaded says so.** Glass said it had updated, and the menu bar icon showed "Updating…" until it restarted.
+- **A new version that can't start on a computer no longer replaces the one that works.** On Linux the installer says what's missing.
+- **The Mac download is about half the size**: only your Mac's chip, from `curl glassdesk.dev | sh`, updates, quick support and Homebrew. The .dmg still runs on both.
+- **The download shows its progress**, tries again when the connection drops, and gives up on one that has stalled.
+
+### Website
+
+- **glassdesk.dev/app opens faster**: 5 requests instead of 112, a third less to download, and nothing but the page when you come back. On a link with a 150 ms round trip the viewer is ready in 1.1 s instead of 1.5 s, and in 0.3 s the next time instead of 0.9 s.
+- **glassdesk.dev/computers**: a computer's name opens it, commands copy when you press them, a computer with an old Glass says so, and a refresh that fails no longer empties the list. It has no analytics again, as the docs say.
 
 ## 0.24.3
 

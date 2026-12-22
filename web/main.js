@@ -1,6 +1,7 @@
 // Main thread: wires input, UI and the worker together. Video and networking live
 // in worker.js so the main thread only handles input and small DOM updates.
 
+import { config as pageConfig, listen, withOverrides, worker, wtUrl as wtUrlOf } from './boot.js';
 import { Input, inputEvent } from './proto.js';
 import { attachInput } from './input.js';
 import { attachGamepads } from './gamepad.js';
@@ -9,6 +10,7 @@ import { log, setLogSink } from './log.js';
 import { MAC_KEYCODES as K } from './keymap.js';
 import { hostIdFor, rtpPictureOverdue, rtpVideoStats, serveRtc } from './rtc.js';
 import { LosslessOverlay, supported as rtpLosslessSupported } from './rtp-lossless.js';
+import { closeAll } from './lossless-parts.js';
 import { imageRequests } from './clip-image.js';
 import { createChat } from './chat.js';
 import { loadProfile, saveProfile } from './keyboard-profile.js';
@@ -220,7 +222,7 @@ let lastViewport = '';
 // Remote: no host serves this page, so there's no config to fetch.
 const config = remoteKey
   ? { wtPort: 0, wtHost: null, certHash: null, version: null }
-  : await fetch('config.json').then((r) => r.json());
+  : pageConfig ?? withOverrides(await fetch('config.json').then((r) => r.json()));
 
 // Reload into new client code when the host's web files change (checked on reconnect
 // and when the tab comes back), so a long-lived tab never runs stale code.
@@ -250,7 +252,7 @@ async function refreshCertHash() {
     }
   } catch {}
 }
-const worker = new Worker('worker.js', { type: 'module' });
+// The worker is already running, and connecting if it could (boot.js).
 worker.onerror = (e) => log('error', `worker: ${e.message}`, { src: `${e.filename}:${e.lineno}` });
 
 const control = (msg) => worker.postMessage({ type: 'control', msg });
@@ -834,7 +836,7 @@ function armMachineTimeout() {
   if (currentHost !== homeHost) machineTimer = setTimeout(giveUpOnMachine, MACHINE_CONNECT_TIMEOUT_MS);
 }
 // A machine is "host" (default port) or "host:port".
-const wtUrl = (machine) => `https://${machine.includes(':') ? machine : `${machine}:${config.wtPort}`}/`;
+const wtUrl = (machine) => wtUrlOf(machine, config.wtPort);
 const machineId = (m) => (m.wt_port && m.wt_port !== config.wtPort ? `${m.dns}:${m.wt_port}` : m.dns);
 
 // Remote access: the WebRTC connection lives here (the main thread) and is relayed to the
@@ -987,13 +989,22 @@ let displays = [];
 const streamedWindows = new Set();
 const transfers = new Map(); // id -> toast
 
-worker.onmessage = ({ data }) => {
+const onWorker = ({ data }) => {
   switch (data.type) {
     case 'cursor':
       cursor.setPosition(data.pos);
       break;
     case 'connected':
       reloadIfUpdated('reconnect');
+      break;
+    case 'hello':
+      // Right behind hello, so the host has this screen's size as it welcomes this viewer
+      // and the first picture leaves with the welcome instead of a round trip after it.
+      // (The same size again after welcome changes nothing there.)
+      restoreResolution();
+      firstViewport = true;
+      lastViewport = '';
+      sendViewport();
       break;
     case 'status':
       if (data.level === 'error' && /connection failed/.test(data.text)) refreshCertHash();
@@ -1045,7 +1056,7 @@ worker.onmessage = ({ data }) => {
       startAfterFirstPicture(0);
       break;
     case 'lossless':
-      showLossless(data.h, data.bitmap);
+      showLossless(data.parts);
       break;
     case 'bench':
       // One second of the bench probe, for bench/run.mjs to collect.
@@ -1091,6 +1102,7 @@ worker.onmessage = ({ data }) => {
       break;
   }
 };
+listen(onWorker);
 
 // On a slow link the first picture has to share it with everything else, so it goes first:
 // the main screen, then sound and the mic (the worker), then the other displays' previews,
@@ -1107,20 +1119,22 @@ function firstPicture() {
 }
 
 /** A lossless picture for a <video> (RTP); the worker draws its own on the canvas. */
-function showLossless(h, bitmap) {
-  const overlay = rtpVideo ? overlays[h.stream] : undefined;
+function showLossless(parts) {
+  const overlay = rtpVideo ? overlays[parts[0].h.stream] : undefined;
   if (!overlay) {
-    bitmap.close();
+    closeAll(parts);
     return;
   }
-  if (!overlay.onLossless(h, bitmap)) {
+  if (!overlay.onLossless(parts)) {
     control({ t: 'losslessReset' });
     return;
   }
   if (overlay.unsupported) return;
   // One pixel of what's now on top, so tests can check it's exact.
-  const [cx, cy] = [h.x + (h.w >> 1), h.y + (h.h >> 1)];
-  log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, rtp: true, pixel: [cx, cy, ...overlay.pixel(cx, cy)] });
+  for (const { h } of parts) {
+    const [cx, cy] = [h.x + (h.w >> 1), h.y + (h.h >> 1)];
+    log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, rtp: true, pixel: [cx, cy, ...overlay.pixel(cx, cy)] });
+  }
 }
 
 let startTimers = [];
@@ -1166,10 +1180,7 @@ function onControl(msg) {
       const view = memory.get(profileId());
       if (!appInfo) restoreDisplay(view.display, msg);
       if (typeof view.sharp === 'boolean') sharpWanted = view.sharp;
-      if ((view.resolution === 'auto' || view.resolution === 'native') && view.resolution !== resolutionMode && !resolutionMode.startsWith('fit:')) {
-        resolutionMode = view.resolution;
-        ui.setResolution(resolutionMode);
-      }
+      restoreResolution();
       ui.setAudioAvailable(msg.audio);
       input.setHostOs(msg.host_os ?? 'macos');
       input.setViewerTyping(msg.features?.viewer_typing_v1);
@@ -1635,6 +1646,14 @@ function queueViewport(force = false) {
   clearTimeout(viewportTimer);
   viewportTimer = setTimeout(sendViewport, 300);
 }
+/** The picture size this browser last chose for this machine ('auto' or 'native'). */
+function restoreResolution() {
+  const view = memory.get(profileId());
+  if ((view.resolution === 'auto' || view.resolution === 'native') && view.resolution !== resolutionMode && !resolutionMode.startsWith('fit:')) {
+    resolutionMode = view.resolution;
+    ui.setResolution(resolutionMode);
+  }
+}
 function sendViewport() {
   const elements = rtpVideo ? videos : canvases;
   const streams = [];
@@ -2021,7 +2040,7 @@ function toggleAudio() {
     audioContext.resume();
     audioLoading = true;
     audioContext.audioWorklet
-      .addModule('audio-worklet.js')
+      .addModule(new URL('audio-worklet.js', import.meta.url))
       .then(() => {
         const node = new AudioWorkletNode(audioContext, 'glass-audio', { outputChannelCount: [2] });
         node.connect(audioContext.destination);
@@ -2082,9 +2101,11 @@ async function startMic() {
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
-    micContext ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    // No speakers: it plays nothing, and Chrome suspends a context whose output device won't
+    // play, the microphone with it. (Browsers without `sinkId` ignore this.)
+    micContext ??= new AudioContext({ sampleRate: 48000, latencyHint: 'interactive', sinkId: { type: 'none' } });
     await micContext.resume();
-    await micContext.audioWorklet.addModule('mic-worklet.js');
+    await micContext.audioWorklet.addModule(new URL('mic-worklet.js', import.meta.url));
     if (micStarting !== start) {
       stream.getTracks().forEach((t) => t.stop());
       return;
