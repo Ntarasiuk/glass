@@ -4,6 +4,11 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ## Unreleased
 
+### AI agents
+
+- **Chat with Codex in the viewer.** As with Claude Code: if the computer has Codex signed in with ChatGPT, chat with it from the toolbar. It runs there on your ChatGPT plan, can see and use the screen, and asks before it acts. With both installed, you choose for each chat. Without the `codex` command, a Mac uses the one inside the ChatGPT app.
+- **Add Glass to Codex in one click**, in the Glass app under AI agents, or with `codex mcp add glass -- glass mcp`.
+
 ### Setup
 
 - **The link in `glass setup` is in one piece.** The box around it broke it across lines, so only its first part could be clicked. It's now on a line of its own, below the box.

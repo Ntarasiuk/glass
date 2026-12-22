@@ -232,6 +232,7 @@ enum Command {
     /// MCP server (stdio) letting an AI agent see and use this computer, or another one on
     /// your tailnet; you watch and can pause, stop or answer it from the viewer.
     /// Add it to Claude Code: claude mcp add glass -- glass mcp
+    /// Or to Codex: codex mcp add glass -- glass mcp
     Mcp {
         /// Another computer running Glass, by tailnet name (mac-mini) or full name.
         #[arg(long)]

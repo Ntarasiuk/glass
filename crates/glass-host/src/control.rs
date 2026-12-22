@@ -117,7 +117,7 @@ pub enum ClientMsg {
     Term(crate::terminal::ClientTerm),
     /// A TCP tunnel to a port the host can reach. Owner only.
     Tunnel(crate::tunnel::ClientTunnel),
-    /// Chats with coding agents on the host (Claude Code). Owner only.
+    /// Chats with coding agents on the host (Claude Code, Codex). Owner only.
     Chats(crate::chats::ClientChat),
     /// Start or stop recording this session's video on the host. Owner only.
     Record { on: bool },

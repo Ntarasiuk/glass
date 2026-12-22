@@ -1,5 +1,5 @@
-// Chats with Claude Code on the host (owner only): the computer's own `claude`, signed in
-// with its own account, run headless there. A chat belongs to the computer, so it goes
+// Chats with Claude Code or Codex on the host (owner only): the computer's own `claude` or
+// `codex`, signed in with its own account, run headless there. A chat belongs to the computer, so it goes
 // on when this viewer leaves, and its questions (may it run this? edit that?) come here
 // as cards. Messages travel over the control stream ({t: 'chats', op}).
 
@@ -15,8 +15,23 @@ const MODES = [
   ['plan', 'Plan only', 'Plan'],
   ['bypassPermissions', 'Full access (never asks)', 'Full access'],
 ];
+// The same choices, in what they mean to Codex.
+const CODEX_MODES = [
+  ['default', 'Ask before acting', 'Ask'],
+  ['auto', 'Auto (Codex reviews risky steps itself)', 'Auto'],
+  ['acceptEdits', 'Work in the folder, ask for the rest', 'Work in folder'],
+  ['plan', 'Read only (changes nothing)', 'Read only'],
+  ['bypassPermissions', 'Full access (never asks)', 'Full access'],
+];
+// `short` is what it's called in a chat; `keys` are its settings in `prefs`.
+const AGENTS = {
+  claude: { short: 'Claude', name: 'Claude Code', signIn: 'claude auth login', modes: MODES, keys: { mode: 'mode', model: 'model' } },
+  codex: { short: 'Codex', name: 'Codex', signIn: 'codex login', modes: CODEX_MODES, keys: { mode: 'codexMode', model: 'codexModel' } },
+};
+const agentOf = (id) => AGENTS[id] ?? AGENTS.claude;
+const modeLabel = (agent, mode) => agent.modes.find(([v]) => v === mode)?.[1] ?? mode;
 // How much of a turn shows: every step, only steps that failed (or are running), or just
-// your messages and Claude's final replies. Questions and errors always show.
+// your messages and the agent's final replies. Questions and errors always show.
 const STEPS = [
   ['all', 'All steps'],
   ['errors', 'Errors only'],
@@ -81,6 +96,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   const toolbarButton = $('btn-chats');
   const status = $('chats-status');
   const chips = $('chats-chips');
+  const agents = $('chats-agents');
   const modeChip = $('chats-chip-mode');
   const modelChip = $('chats-chip-model');
   const stepsButton = $('chats-steps');
@@ -106,7 +122,17 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   const asks = new Map(); // request id -> its card
 
   const send$ = (msg) => control({ t: 'chats', ...msg });
-  const claude = () => providers?.find((p) => p.id === 'claude');
+  const provider = (id) => providers?.find((p) => p.id === id);
+  const known = () => (providers ?? []).filter((p) => AGENTS[p.id]);
+  const isReady = (p) => Boolean(p?.installed && p.signedIn);
+  /** The agent a new chat goes to: the one chosen here, if it can be used, else one that can. */
+  const chosen = () => {
+    const saved = provider(prefs.get().provider);
+    if (isReady(saved)) return saved;
+    return known().find(isReady) ?? known().find((p) => p.installed) ?? known()[0];
+  };
+  /** Whose chat is open. */
+  const agent = () => agentOf(current ? chat(current)?.provider : chosen()?.id);
   const chat = (id) => chats.find((c) => c.id === id);
 
   function setBadge() {
@@ -136,7 +162,9 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     status.textContent = text;
     status.classList.toggle('hidden', !text);
     status.dataset.state = c?.state ?? '';
-    input.placeholder = !c ? 'What should Claude do?' : c.state === 'working' ? 'Add to what Claude is doing' : 'Reply to Claude';
+    const name = !c && !chosen() ? 'it' : agent().short;
+    input.placeholder = !c ? `What should ${name} do?` : c.state === 'working' ? `Add to what ${name} is doing` : `Reply to ${name}`;
+    input.setAttribute('aria-label', `Message to ${name === 'it' ? 'the agent' : name}`);
   }
 
   /** The chat's permissions and model, changeable while it works. */
@@ -144,15 +172,34 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     const c = current && chat(current);
     chips.classList.toggle('hidden', !c);
     if (!c) return;
-    modeChip.replaceChildren(...MODES.map(([v, , short]) => new Option(short, v)));
+    modeChip.replaceChildren(...agent().modes.map(([v, , short]) => new Option(short, v)));
     modeChip.value = c.mode;
-    const models = claude()?.models ?? [];
-    const opts = models.map((m) => new Option(m.name.replace(/ \(recommended\)$/i, ''), m.value));
+    const models = provider(c.provider)?.models ?? [];
+    const opts = models.map((m) => new Option(m.name.replace(/ \((recommended|default)\)$/i, ''), m.value));
     // Its model by its full name, when that isn't one of the choices.
     if (c.model && !models.some((m) => m.value === c.model)) opts.unshift(new Option(c.model.replace(/^claude-/, ''), c.model));
     modelChip.replaceChildren(...opts);
     modelChip.value = c.model ?? 'default';
     modelChip.classList.toggle('hidden', opts.length < 2);
+  }
+  /** Which agent a new chat goes to, when there's a choice. */
+  function updateAgents() {
+    const usable = known().filter(isReady);
+    agents.classList.toggle('hidden', Boolean(current) || settingsOpen || usable.length < 2);
+    agents.replaceChildren(...usable.map((p) => {
+      const b = button(agentOf(p.id).short);
+      b.dataset.agent = p.id;
+      b.prepend(logo(p.id));
+      b.setAttribute('aria-pressed', String(p === chosen()));
+      b.addEventListener('click', () => {
+        prefs.set({ provider: p.id });
+        setLogo();
+        updateStatus();
+        updateAgents();
+        input.focus({ preventScroll: true });
+      });
+      return b;
+    }));
   }
   modeChip.addEventListener('change', () => current && send$({ op: 'configure', id: current, mode: modeChip.value }));
   modelChip.addEventListener('change', () => current && send$({ op: 'configure', id: current, model: modelChip.value }));
@@ -179,36 +226,42 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     $('chats-steps-wrap').classList.add('hidden');
     $('chats-settings-wrap').classList.toggle('hidden', settingsOpen);
     stop.classList.add('hidden');
-    title.textContent = settingsOpen ? 'Settings' : 'Claude';
+    const usable = known().filter(isReady);
+    title.textContent = settingsOpen ? 'Settings' : usable.length > 1 || !chosen() ? 'Chats' : agent().short;
     updateStatus();
     updateChips();
+    updateAgents();
     body.replaceChildren();
     body.classList.remove('log');
 
-    const p = claude();
-    const ready = Boolean(p?.installed && p?.signedIn);
+    const ready = usable.length > 0;
     input.disabled = send.disabled = !ready;
-    if (settingsOpen) renderSettings(p);
+    if (settingsOpen) renderSettings();
     // What's in the way of a chat shows here; the rest is in Settings.
-    else if (!ready) body.append(providerCard(p));
+    else if (!ready) {
+      const here = known().filter((p) => p.installed);
+      if (!providers) body.append(el('div', 'chats-provider', checking ? 'Checking for agents on this computer…' : ''));
+      else if (here.length) body.append(...here.map(providerCard), checkAgain());
+      else body.append(noAgents(), checkAgain());
+    }
     if (!settingsOpen) renderList(ready);
   }
 
   function providerCard(p) {
     const card = el('div', 'chats-provider');
-    if (!p) {
-      card.textContent = checking ? 'Checking Claude Code on this computer…' : '';
-    } else if (!p.installed) {
-      card.append(el('strong', '', 'Claude Code isn’t installed here.'), el('span', '', 'Install it on this computer, sign in, then check again.'));
+    const { name: program, signIn } = agentOf(p.id);
+    card.dataset.agent = p.id;
+    if (!p.installed) {
+      card.append(el('strong', '', `${program} isn’t installed here.`), el('span', '', 'Install it on this computer, sign in, then check again.'));
     } else if (!p.signedIn) {
       const t = button('Open Terminal');
       t.addEventListener('click', () => openTerminal());
-      card.append(el('strong', '', 'Claude Code can’t be used here yet.'), el('span', '', p.error ?? 'Run claude auth login in the Terminal, then check again.'), t);
+      card.append(el('strong', '', `${program} can’t be used here yet.`), el('span', '', p.error ?? `Run ${signIn} in the Terminal, then check again.`), t);
     } else {
       card.classList.add('ok');
       const who = [p.plan, p.account].filter(Boolean).join(' · ');
-      const name = el('strong', '', `Claude Code ${p.version ?? ''}`.trim());
-      name.prepend(logo());
+      const name = el('strong', '', `${program} ${p.version ?? ''}`.trim());
+      name.prepend(logo(p.id));
       card.append(name, el('span', '', who ? `Uses this computer’s subscription: ${who}` : 'Signed in on this computer'));
       const used = limitsText(p.limits);
       if (used) {
@@ -217,17 +270,29 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         card.append(line);
       }
     }
-    if (p) {
-      const again = button(checking ? 'Checking…' : 'Check again', 'link');
-      again.disabled = checking;
-      again.addEventListener('click', () => checkProviders(true));
-      card.append(again);
-    }
     return card;
   }
 
-  function renderSettings(p) {
-    body.append(providerCard(p));
+  function noAgents() {
+    const card = el('div', 'chats-provider');
+    // An older Glass knows only Claude Code.
+    const names = known().map((p) => agentOf(p.id).name);
+    const either = names.length > 1;
+    card.append(
+      el('strong', '', `${names.join(' or ')} isn’t installed here.`),
+      el('span', '', `Install ${either ? 'one' : 'it'} on this computer, sign in, then check again.${either ? ' The ChatGPT app includes Codex on a Mac.' : ''}`),
+    );
+    return card;
+  }
+
+  function checkAgain() {
+    const again = button(checking ? 'Checking…' : 'Check again', 'chats-again');
+    again.disabled = checking;
+    again.addEventListener('click', () => checkProviders(true));
+    return again;
+  }
+
+  function renderSettings() {
     const opts = el('div', 'chats-options');
     const folder = el('label', 'chats-field');
     folder.append(el('span', '', 'Folder'));
@@ -239,45 +304,61 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     cwd.value = prefs.get().cwd ?? '';
     cwd.addEventListener('input', () => prefs.set({ cwd: cwd.value.trim() }));
     folder.append(cwd);
+    opts.append(folder);
+    body.append(opts);
+    for (const p of known()) {
+      body.append(providerCard(p));
+      if (isReady(p)) body.append(agentOptions(p));
+    }
+    if (providers) body.append(checkAgain());
+  }
+
+  /** Permissions and model for an agent's new chats. */
+  function agentOptions(p) {
+    const { modes, keys } = agentOf(p.id);
+    const opts = el('div', 'chats-options');
+    opts.dataset.agent = p.id;
     const mode = el('label', 'chats-field');
     mode.append(el('span', '', 'Permissions'));
     const modeSelect = el('select');
-    modeSelect.id = 'chats-mode';
-    for (const [value, label] of MODES) modeSelect.append(new Option(label, value));
-    modeSelect.value = prefs.get().mode ?? 'default';
-    modeSelect.addEventListener('change', () => prefs.set({ mode: modeSelect.value }));
+    modeSelect.className = 'chats-mode';
+    for (const [value, label] of modes) modeSelect.append(new Option(label, value));
+    modeSelect.value = prefs.get()[keys.mode] ?? 'default';
+    modeSelect.addEventListener('change', () => prefs.set({ [keys.mode]: modeSelect.value }));
     mode.append(modeSelect);
-    opts.append(folder, mode);
-    if (p?.models?.length) {
+    opts.append(mode);
+    if (p.models?.length) {
       const model = el('label', 'chats-field');
       model.append(el('span', '', 'Model'));
       const modelSelect = el('select');
-      modelSelect.id = 'chats-model';
+      modelSelect.className = 'chats-model';
       for (const m of p.models) modelSelect.append(new Option(m.name, m.value));
-      const saved = prefs.get().model;
+      const saved = prefs.get()[keys.model];
       if (saved && p.models.some((m) => m.value === saved)) modelSelect.value = saved;
-      modelSelect.addEventListener('change', () => prefs.set({ model: modelSelect.value }));
+      modelSelect.addEventListener('change', () => prefs.set({ [keys.model]: modelSelect.value }));
       model.append(modelSelect);
       opts.append(model);
     }
-    body.append(opts);
+    return opts;
   }
 
   function renderList(ready) {
     if (!chats.length) {
-      if (ready) body.append(el('p', 'chats-empty', 'Ask Claude to do something on this computer.'));
+      if (ready) body.append(el('p', 'chats-empty', `Ask ${known().filter(isReady).map((p) => agentOf(p.id).short).join(' or ')} to do something on this computer.`));
       return;
     }
     body.append(el('h3', '', 'Chats on this computer'));
     const list = el('ol', 'chats-list');
+    const mixed = known().filter((p) => p.installed).length > 1 || new Set(chats.map((c) => c.provider)).size > 1;
     for (const c of chats) {
       const li = el('li');
       const open = button('');
       open.dataset.id = c.id;
       open.append(el('span', `state ${c.state}`, STATE_LABEL[c.state] ?? c.state), el('span', 'title', c.title), el('span', 'where', c.cwd));
+      if (mixed) open.querySelector('.title').prepend(logo(c.provider));
       open.addEventListener('click', () => openChat(c.id));
       const close = button('×', 'close');
-      close.title = 'Close this chat (ends Claude in it)';
+      close.title = `Close this chat (ends ${agentOf(c.provider).short} in it)`;
       close.setAttribute('aria-label', `Close ${c.title}`);
       close.addEventListener('click', () => send$({ op: 'close', id: c.id }));
       li.append(open, close);
@@ -286,23 +367,24 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     body.append(list);
   }
 
-  function logo() {
+  function logo(id) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
-    svg.setAttribute('class', 'logo');
+    svg.setAttribute('class', `logo ${id}`);
     svg.setAttribute('aria-hidden', 'true');
     const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    use.setAttribute('href', '#logo-claude');
+    use.setAttribute('href', `#logo-${AGENTS[id] ? id : 'claude'}`);
     svg.append(use);
     return svg;
   }
 
-  /** Claude's mark on the button only once Claude Code is found here. */
+  /** An agent's mark on the button once it's found here: the one a new chat goes to. */
   function setLogo() {
-    const found = Boolean(claude()?.installed);
-    toolbarButton.querySelector('.logo-claude').classList.toggle('hidden', !found);
-    toolbarButton.querySelector('.logo-generic').classList.toggle('hidden', found);
-    toolbarButton.title = found ? 'Claude' : 'Coding agent';
+    const p = chosen();
+    const found = p?.installed ? p.id : undefined;
+    for (const id of Object.keys(AGENTS)) toolbarButton.querySelector(`.logo-${id}`).classList.toggle('hidden', id !== found);
+    toolbarButton.querySelector('.logo-generic').classList.toggle('hidden', Boolean(found));
+    toolbarButton.title = !found ? 'Coding agent' : known().filter(isReady).length > 1 ? 'Claude and Codex' : agentOf(found).short;
   }
 
   function checkProviders(refresh = false) {
@@ -331,6 +413,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     lastStep = '';
     updateStatus();
     updateChips();
+    updateAgents();
     input.disabled = send.disabled = false;
     body.replaceChildren(el('p', 'chats-note', 'Loading…'));
     body.classList.add('log');
@@ -412,12 +495,13 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         break;
       }
       case 'config':
-        body.append(el('p', 'chats-note', e.mode ? `Permissions: ${MODES.find(([v]) => v === e.mode)?.[1] ?? e.mode}` : `Model: ${e.model}`));
+        body.append(el('p', 'chats-note', (e.mode ? `Permissions: ${modeLabel(agent(), e.mode)}` : `Model: ${e.model}`) + (e.next ? ', from your next message' : '')));
         break;
       case 'init': {
-        const mode = MODES.find(([v]) => v === e.mode)?.[1];
-        body.append(el('p', 'chats-note', ['Claude Code', e.model, e.cwd, mode, e.glass === 'on' && 'can use this computer'].filter(Boolean).join(' · ')));
-        if (e.glass === 'off') body.append(el('p', 'chats-note bad', 'Glass’s tools didn’t start, so Claude can’t see or use this computer’s screen in this chat.'));
+        const who = agentOf(e.provider);
+        const mode = modeLabel(who, e.mode);
+        body.append(el('p', 'chats-note', [who.name, e.model, e.cwd, mode, e.glass === 'on' && 'can use this computer'].filter(Boolean).join(' · ')));
+        if (e.glass === 'off') body.append(el('p', 'chats-note bad', `Glass’s tools didn’t start, so ${who.short} can’t see or use this computer’s screen in this chat.`));
         break;
       }
       case 'note':
@@ -433,7 +517,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   function askCard(e) {
     const card = el('div', 'ask');
     asks.set(e.request, card);
-    card.append(el('strong', '', e.name === 'AskUserQuestion' ? 'Claude has a question' : `Allow ${e.name}?`));
+    card.append(el('strong', '', e.name === 'AskUserQuestion' ? `${agent().short} has a question` : `Allow ${e.name}?`));
     if (e.title && e.name !== 'AskUserQuestion') card.append(el('p', '', e.title));
     const id = current;
     const answer = (allow, extra = {}) => send$({ op: 'answer', id, request: e.request, allow, ...extra });
@@ -452,6 +536,12 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
             for (const other of group.querySelectorAll('.choice')) other.setAttribute('aria-pressed', String(other === b));
           });
           group.append(b);
+        }
+        if (!q.options?.length) {
+          const own = el('input');
+          own.setAttribute('aria-label', q.question);
+          own.addEventListener('input', () => { picks[q.question] = own.value; });
+          group.append(own);
         }
         card.append(group);
       }
@@ -481,6 +571,16 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   /** What it wants to do, in full: the command, or the edit. */
   function describe(e) {
     const i = e.input ?? {};
+    if (Array.isArray(i.changes)) {
+      const box = el('div', 'edit');
+      for (const c of i.changes) {
+        const kind = c.kind?.type;
+        box.append(el('code', '', `${kind === 'add' ? 'New: ' : kind === 'delete' ? 'Delete: ' : ''}${c.path}`), el('pre', kind === 'add' ? 'new' : kind === 'delete' ? 'old' : '', c.diff ?? ''));
+      }
+      if (!i.changes.length && e.summary) box.append(el('code', '', e.summary));
+      return box;
+    }
+    if (e.detail) return el('pre', '', e.detail);
     if (e.name === 'Bash' && i.command) return el('pre', '', i.command);
     if ((e.name === 'Edit' || e.name === 'MultiEdit') && i.file_path) {
       const box = el('div', 'edit');
@@ -547,14 +647,17 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
     if (current) {
       send$({ op: 'send', id: current, text });
     } else {
+      const p = chosen();
+      const { keys } = agentOf(p?.id);
+      const model = prefs.get()[keys.model];
       startReq = ++req;
       send$({
         op: 'start',
-        provider: 'claude',
+        provider: p?.id ?? 'claude',
         // From Settings, saved for this machine.
         cwd: prefs.get().cwd ?? '',
-        mode: prefs.get().mode ?? 'default',
-        model: claude()?.models?.some((m) => m.value === prefs.get().model) ? prefs.get().model : undefined,
+        mode: prefs.get()[keys.mode] ?? 'default',
+        model: p?.models?.some((m) => m.value === model) ? model : undefined,
         text,
         req: startReq,
       });
@@ -585,7 +688,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
   stop.addEventListener('click', () => current && send$({ op: 'interrupt', id: current }));
   $('chats-close').addEventListener('click', () => close());
 
-  // Typing here is for Claude, not the remote desktop.
+  // Typing here is for the agent, not the remote desktop.
   panel.addEventListener('keydown', (e) => e.stopPropagation());
   panel.addEventListener('keyup', (e) => e.stopPropagation());
 
@@ -640,6 +743,7 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
           providers = msg.providers;
           checking = false;
           setLogo();
+          updateChips();
           if (!current && !panel.classList.contains('hidden')) renderHome();
           break;
         case 'list':
@@ -672,16 +776,17 @@ export function createChats({ control, toast = () => {}, openTerminal = () => {}
         case 'event':
           onEvent(msg.id, msg.event);
           if (msg.event.kind === 'ask' && (msg.id !== current || panel.classList.contains('hidden'))) {
-            toast({ text: `Claude is asking: ${chat(msg.id)?.title ?? 'a chat'}` });
+            toast({ text: `${agentOf(chat(msg.id)?.provider).short} is asking: ${chat(msg.id)?.title ?? 'a chat'}` });
           }
           break;
         case 'limits': {
-          const p = claude();
+          const id = msg.provider ?? 'claude';
+          const p = provider(id);
           const was = p?.limits ?? [];
           if (p) p.limits = msg.limits;
           // Once, as it gets close.
           const near = msg.limits.find((l) => l.used >= 90 && !was.some((w) => w.name === l.name && w.used >= 90));
-          if (near) toast({ text: `Claude: ${near.name} limit ${Math.round(near.used)}% used` });
+          if (near) toast({ text: `${agentOf(id).short}: ${near.name} limit ${Math.round(near.used)}% used` });
           break;
         }
         case 'history':

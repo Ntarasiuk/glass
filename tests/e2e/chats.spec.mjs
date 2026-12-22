@@ -29,15 +29,18 @@ test.describe('chats', () => {
     await expect(panel.locator('.chats-provider')).toHaveCount(0);
     await panel.locator('#chats-settings').click();
     await expect(panel.locator('#chats-title')).toHaveText('Settings');
-    await expect(panel.locator('.chats-provider')).toContainText('Claude Code 9.9.9');
+    const card = panel.locator('.chats-provider[data-agent="claude"]');
+    await expect(card).toContainText('Claude Code 9.9.9');
+    // No choice of agent with just the one.
+    await expect(panel.locator('#chats-agents')).toBeHidden();
     // Claude's mark, since Claude Code is here.
     await expect(page.locator('#btn-chats .logo-claude')).toBeVisible();
     await expect(page.locator('#btn-chats .logo-generic')).toBeHidden();
-    await expect(panel.locator('.chats-provider .logo')).toBeVisible();
-    await expect(panel.locator('.chats-provider')).toContainText('Claude Max · test@example.com');
+    await expect(card.locator('.logo')).toBeVisible();
+    await expect(card).toContainText('Claude Max · test@example.com');
 
     await panel.locator('#chats-cwd').fill(folder);
-    await panel.locator('#chats-model').selectOption('haiku');
+    await panel.locator('.chats-model').selectOption('haiku');
     await panel.locator('textarea').fill('hello there');
     await panel.locator('textarea').press('Enter');
 
@@ -186,13 +189,13 @@ test.describe('chats', () => {
     await expect(panel.locator('.chats-note.bad')).toHaveCount(0);
   });
 
-  it('says when Claude Code is missing', async ({ page }) => {
+  it('says when there’s no agent', async ({ page }) => {
     const host = await new Host({ env: { GLASS_CLAUDE_PATH: '/nonexistent/claude' } }).start();
     try {
       await page.goto(host.url());
       await expectVideo(page);
       await toolbarClick(page, 'btn-chats');
-      await expect(page.locator('#chats .chats-provider')).toContainText('Claude Code isn’t installed here.');
+      await expect(page.locator('#chats .chats-provider')).toContainText('Claude Code or Codex isn’t installed here.');
       await expect(page.locator('#chats textarea')).toBeDisabled();
       await expect(page.locator('#btn-chats .logo-generic')).toBeVisible();
       await expect(page.locator('#btn-chats .logo-claude')).toBeHidden();

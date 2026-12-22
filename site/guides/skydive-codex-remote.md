@@ -39,12 +39,12 @@ With Skydive listening through the computer's own microphone, anyone in the room
 
 | | Skydive or Codex, viewed with Glass | An agent through `glass mcp` |
 |---|---|---|
-| Setup | None beyond the app | Add Glass to Claude Code, Cursor or another MCP client |
+| Setup | None beyond the app | Add Glass to Claude Code, Codex, Cursor or another MCP client |
 | Where it runs | On the computer you're viewing | Anywhere that can reach your computers |
 | Which computers it uses | That one | Any of yours running Glass |
 | Pause, stop and approve | In the app | In Glass, from any device or a notification |
 
-You can use both. [How agents work through Glass](/docs#let-an-ai-agent-use-your-computer).
+You can use both. [How agents work through Glass](/docs#let-an-ai-agent-use-your-computer). To talk to Codex from the viewer without opening the app, [chat with it there](/docs#chat-with-claude-code-or-codex).
 
 ## Questions
 

@@ -79,8 +79,8 @@ And the viewer is just a web page. No app to install, no account to create.
 - **Your computers, at one address.** Sign in at glassdesk.dev/computers with a passkey (no email, no password) to see which of your computers are online and open any of them from any device. `glass account add` puts a computer there and pins your passkey on it, so the Glass app on your other computers opens it with a passkey confirmation instead of the access token. The website itself can't let anyone in: the computer checks the passkey.
 
 ### AI agents
-- **Let an agent drive, supervised.** `glass mcp` gives Claude Code (or any MCP client) the screens, pointer and keyboard of every computer on your tailnet running Glass. On a Mac it can also read an app's window as text and press buttons or fill in fields through Accessibility, without moving your pointer. Add it to Claude Code, Claude Desktop or Cursor in one click from the Mac app. You watch every step (the viewer zooms to where it acts), pause or stop it, approve anything risky from your phone, and hand it a 2FA code when it's stuck.
-- **Claude Code from any viewer.** If the computer has Claude Code signed in, chat with it from the toolbar: it runs there, on that computer's subscription, in a folder you pick, with Glass's tools to see and use the screen. Chats live on the computer and carry on when you disconnect; answer its questions from any of your devices.
+- **Let an agent drive, supervised.** `glass mcp` gives Claude Code, Codex (or any MCP client) the screens, pointer and keyboard of every computer on your tailnet running Glass. On a Mac it can also read an app's window as text and press buttons or fill in fields through Accessibility, without moving your pointer. Add it to Claude Code, Claude Desktop, Codex or Cursor in one click from the Mac app. You watch every step (the viewer zooms to where it acts), pause or stop it, approve anything risky from your phone, and hand it a 2FA code when it's stuck.
+- **Claude Code and Codex from any viewer.** If the computer has Claude Code or Codex signed in, chat with it from the toolbar: it runs there, on that computer's Claude or ChatGPT subscription, in a folder you pick, with Glass's tools to see and use the screen. Chats live on the computer and carry on when you disconnect; answer its questions from any of your devices.
 - **Skydive and Codex from your tablet.** Open the ChatGPT app on your Mac or PC from any browser and use them there, with no MCP setup. They keep working with the privacy screen on.
 - **Agents from anywhere.** An agent on Vercel, in claude.ai or on a server asks to use your computer through standard MCP sign-in (works with Vercel Connect). You approve it once with one tap; then it works with no prompts, can't touch passwords or security settings, waits while you're using the computer, and every step is logged. Revoke it any time.
 - **Agent-ready setup.** Ask Claude Code to "set up Glass on my Mac mini" and it does it over SSH ([skill](#set-up-with-an-ai-agent)).
@@ -170,7 +170,7 @@ glass config scim-token new   # SCIM provisioning at https://<computer>/scim/v2 
 glass config             # settings: ask-guests, record, privacy, hevc, forward-ports, bind, name, accent, relay…
                          # bind: listen addresses (default 0.0.0.0). On macOS, port 443 needs the default or 0.0.0.0.
 glass mcp                # MCP server: an AI agent uses this computer while you watch
-                         # (claude mcp add glass -- glass mcp; --machine mac-mini for another)
+                         # (claude mcp add glass -- glass mcp, or codex mcp add …; --machine mac-mini for another)
 glass agents             # agents from anywhere: list, revoke ID|all, install CLIENT, log, verify,
                          # on|off, public on|off (publish with Tailscale Funnel)
 glass feedback "…"       # tell us what broke or what you want
@@ -180,11 +180,13 @@ On your tailnet, open `https://<computer>.<tailnet>.ts.net` on the iPad. Full CL
 
 ## Set up with an AI agent
 
-Glass ships an [agent skill](skills/glass/SKILL.md). With it, Claude Code finds a machine on your tailnet, installs Glass over SSH, runs the unattended setup, tells you which permission switch to click on that machine's screen, and verifies the connection.
+Glass ships an [agent skill](skills/glass/SKILL.md). With it, Claude Code or Codex finds a machine on your tailnet, installs Glass over SSH, runs the unattended setup, tells you which permission switch to click on that machine's screen, and verifies the connection.
 
 ```sh
 mkdir -p ~/.claude/skills/glass && curl -fsSL https://glassdesk.dev/skill.md -o ~/.claude/skills/glass/SKILL.md
 ```
+
+For Codex, put it in `~/.agents/skills/glass/` instead.
 
 Then ask: *"set up Glass on my Mac mini"*. Scripts can use the same commands: `glass setup --yes --json` and `glass status --json`.
 
