@@ -285,10 +285,10 @@ test("the computer's sound reaches the viewer", async () => {
 });
 
 test('a one-time link lets a guest in', async ({ browser }) => {
-  const link = ps(`& "$env:LOCALAPPDATA\\Programs\\Glass\\bin\\glass.exe" link`).match(/#l=[0-9a-f]+/)?.[0];
+  const link = ps(`& "$env:LOCALAPPDATA\\Programs\\Glass\\bin\\glass.exe" link`).match(/[#&]l=([0-9a-f]+)/)?.[1];
   expect(link).toBeTruthy();
   const guest = await (await browser.newContext()).newPage();
-  await guest.goto(`http://localhost:${PORT}/${link}`);
+  await guest.goto(`http://localhost:${PORT}/#l=${link}`);
   await expect.poll(() => hostLog(), { timeout: 20_000 }).toMatch(/authenticated via magic link/);
   await guest.context().close();
 });

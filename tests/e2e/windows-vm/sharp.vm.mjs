@@ -2,7 +2,7 @@
 // (rate::paced), and a still screen goes out losslessly (4:4:4) over the video. See README.md.
 
 import { test, expect } from '@playwright/test';
-import { hudText, toolbarClick } from '../harness.mjs';
+import { hudText, pickMenuItem } from '../harness.mjs';
 import { hostLog, startHost, tunnel } from './vm.mjs';
 
 test.describe.configure({ mode: 'serial' });
@@ -32,8 +32,7 @@ test('Sharp text: fewer frames, and a still screen in full colour', async () => 
   await expect.poll(() => paced().length, { timeout: 15_000 }).toBeGreaterThan(0);
   const before = paced().at(-1);
   expect(before.sharp).toBe(false);
-  await toolbarClick(page, 'btn-displays');
-  await page.getByRole('menuitemradio', { name: /^Sharp text/ }).click();
+  await pickMenuItem(page, 'btn-displays', 'Sharp text');
   await expect.poll(() => hostLog(), { timeout: 15_000 }).toMatch(/sharp text on/);
   await expect.poll(() => paced().at(-1)?.sharp, { timeout: 15_000 }).toBe(true);
   expect(paced().at(-1).fps).toBeLessThan(before.fps);
