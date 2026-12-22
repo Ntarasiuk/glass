@@ -468,6 +468,8 @@ const PLATFORMS = ['darwin-universal', 'linux-x86_64', 'linux-aarch64'];
 // Windows ships zips (the installer's), and MSIs for managed installs; optional until
 // releases include them.
 const WINDOWS = ['windows-x86_64', 'windows-arm64'];
+// One chip's half of the Mac build, which the installer asks for; optional the same way.
+const MAC = ['darwin-arm64', 'darwin-x86_64'];
 // The Mac DMG is optional until releases include it (notarized, from release.yml).
 const archives = (p) => (p.startsWith('windows-') ? ['zip', 'msi'] : p.startsWith('darwin-') ? ['tar.gz', 'dmg'] : ['tar.gz']);
 const missing = () => PLATFORMS.some((p) => !existsSync(`${dist}/glass-${version}-${p}.tar.gz`));
@@ -491,7 +493,7 @@ if (existsSync(dist)) {
   }
 }
 // The installer verifies each platform's "latest" tarball against this checksum.
-for (const p of [...PLATFORMS, ...WINDOWS]) {
+for (const p of [...PLATFORMS, ...MAC, ...WINDOWS]) {
   for (const ext of archives(p)) {
     const release = `${dist}/glass-${version}-${p}.${ext}`;
     const f = `glass-latest-${p}.${ext}`;

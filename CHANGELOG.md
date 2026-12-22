@@ -30,6 +30,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **Tidier output on Linux.** What `systemctl` printed no longer lands on top of the step in progress, and its reason is in the error if a step fails.
 - **An update that couldn't be downloaded says so.** Glass said it had updated, and the menu bar icon showed "Updating…" until it restarted.
 - **A new version that can't start on a computer no longer replaces the one that works.** On Linux the installer says what's missing.
+- **The Mac download is about half the size**: only your Mac's chip, from `curl glassdesk.dev | sh`, updates, quick support and Homebrew. The .dmg still runs on both.
 - **The download shows its progress**, tries again when the connection drops, and gives up on one that has stalled.
 
 ### Website
