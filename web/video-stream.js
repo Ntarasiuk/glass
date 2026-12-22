@@ -2,6 +2,7 @@
 // The worker owns one per streamed display.
 
 import { fletcher16, FLAG_HEVC, FLAG_KEYFRAME, FLAG_REFRESH, VIDEO_HEADER_LEN } from './proto.js';
+import { closeAll } from './lossless-parts.js';
 
 const KEYFRAME_RETRY_MS = 250;
 // Doubles until a keyframe arrives: each request adds another large frame to a full queue.
@@ -169,19 +170,20 @@ export class VideoStream {
    * (FLAG_REFRESH) are drawn under it. False if it couldn't be used (the host then sends a
    * whole picture next).
    */
-  onLossless(h, bitmap) {
+  onLossless(parts) {
+    const { h } = parts[0];
     const ctx = this.ctx;
     const whole = h.x === 0 && h.y === 0 && h.w === h.fw && h.h === h.fh;
     // Older than what's on screen, or a part without the picture it belongs to.
     const stale = h.capture_us < this.changedUs;
     const base = this.backing && this.backing.canvas.width === h.fw && this.backing.canvas.height === h.fh;
     if (!ctx || stale || (!base && !whole)) {
-      bitmap.close();
+      closeAll(parts);
       return false;
     }
     if (!base) this.backing = new OffscreenCanvas(h.fw, h.fh).getContext('2d', { alpha: false, colorSpace: this.colorSpace ?? 'srgb' });
-    this.backing.drawImage(bitmap, h.x, h.y);
-    bitmap.close();
+    for (const { h, bitmap } of parts) this.backing.drawImage(bitmap, h.x, h.y);
+    closeAll(parts);
     this.holding = true;
     this.drawBacking();
     return true;

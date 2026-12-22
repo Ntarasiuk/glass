@@ -1688,8 +1688,13 @@ impl Render for RemoteView {
                 };
                 area = area.child(picture.absolute().left(local.origin.x).top(local.origin.y).w(local.size.width).h(local.size.height));
             }
-            for l in lossless.iter().filter(|l| l.stream == i && l.fw > 0 && l.fh > 0) {
+            for (l, on) in lossless.iter().filter(|(l, _)| l.stream == i && l.fw > 0 && l.fh > 0) {
                 let key = Arc::as_ptr(&l.png) as usize;
+                if !on {
+                    // Under the video for now: kept decoded for when it's back on top.
+                    keep.extend(self.lossless_images.get(&key).map(|image| (key, image.clone())));
+                    continue;
+                }
                 let image = self.lossless_images.get(&key).cloned().unwrap_or_else(|| Arc::new(Image::from_bytes(ImageFormat::Png, l.png.to_vec())));
                 keep.insert(key, image.clone());
                 let (sx, sy) = (f32::from(local.size.width) / l.fw as f32, f32::from(local.size.height) / l.fh as f32);

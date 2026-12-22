@@ -44,6 +44,7 @@ pub mod passkey;
 pub mod prefs;
 pub mod saved;
 mod rtc;
+mod sharp;
 pub mod tunnel;
 #[cfg(any(target_os = "macos", windows))]
 pub mod selftest;
@@ -167,7 +168,9 @@ pub struct Viewer {
     inbox: Mutex<VecDeque<Value>>,
     /// Where the host says the pointer is, and whether it's showing.
     cursor: Mutex<Option<CursorPos>>,
-    lossless: Mutex<Vec<Lossless>>,
+    lossless: Mutex<sharp::Stack>,
+    /// The host has to send a whole lossless picture again.
+    lossless_reset: AtomicBool,
     /// A clipboard image from the host, waiting to go on this Mac's clipboard.
     clip_image: Mutex<Option<(String, Vec<u8>)>>,
     /// Play the computer's sound here.
@@ -207,7 +210,8 @@ impl Viewer {
             welcome: Mutex::new(None),
             inbox: Mutex::new(VecDeque::new()),
             cursor: Mutex::new(None),
-            lossless: Mutex::new(Vec::new()),
+            lossless: Default::default(),
+            lossless_reset: AtomicBool::new(false),
             clip_image: Mutex::new(None),
             audio_on: AtomicBool::new(true),
             volume: Arc::new(AtomicU32::new(1.0f32.to_bits())),
@@ -289,8 +293,9 @@ impl Viewer {
         *self.cursor.lock().unwrap()
     }
 
-    pub fn lossless(&self) -> Vec<Lossless> {
-        self.lossless.lock().unwrap().clone()
+    /// The lossless pictures held, and whether each is on top of its video now.
+    pub fn lossless(&self) -> Vec<(Lossless, bool)> {
+        self.lossless.lock().unwrap().pictures().map(|(l, on)| (l.clone(), on)).collect()
     }
 
     pub fn take_clip_image(&self) -> Option<(String, Vec<u8>)> {

@@ -9,6 +9,7 @@ import { log, setLogSink } from './log.js';
 import { MAC_KEYCODES as K } from './keymap.js';
 import { hostIdFor, rtpPictureOverdue, rtpVideoStats, serveRtc } from './rtc.js';
 import { LosslessOverlay, supported as rtpLosslessSupported } from './rtp-lossless.js';
+import { closeAll } from './lossless-parts.js';
 import { imageRequests } from './clip-image.js';
 import { createChat } from './chat.js';
 import { loadProfile, saveProfile } from './keyboard-profile.js';
@@ -1045,7 +1046,7 @@ worker.onmessage = ({ data }) => {
       startAfterFirstPicture(0);
       break;
     case 'lossless':
-      showLossless(data.h, data.bitmap);
+      showLossless(data.parts);
       break;
     case 'bench':
       // One second of the bench probe, for bench/run.mjs to collect.
@@ -1107,20 +1108,22 @@ function firstPicture() {
 }
 
 /** A lossless picture for a <video> (RTP); the worker draws its own on the canvas. */
-function showLossless(h, bitmap) {
-  const overlay = rtpVideo ? overlays[h.stream] : undefined;
+function showLossless(parts) {
+  const overlay = rtpVideo ? overlays[parts[0].h.stream] : undefined;
   if (!overlay) {
-    bitmap.close();
+    closeAll(parts);
     return;
   }
-  if (!overlay.onLossless(h, bitmap)) {
+  if (!overlay.onLossless(parts)) {
     control({ t: 'losslessReset' });
     return;
   }
   if (overlay.unsupported) return;
   // One pixel of what's now on top, so tests can check it's exact.
-  const [cx, cy] = [h.x + (h.w >> 1), h.y + (h.h >> 1)];
-  log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, rtp: true, pixel: [cx, cy, ...overlay.pixel(cx, cy)] });
+  for (const { h } of parts) {
+    const [cx, cy] = [h.x + (h.w >> 1), h.y + (h.h >> 1)];
+    log('info', 'lossless refresh', { stream: h.stream, x: h.x, y: h.y, w: h.w, h: h.h, fw: h.fw, fh: h.fh, rtp: true, pixel: [cx, cy, ...overlay.pixel(cx, cy)] });
+  }
 }
 
 let startTimers = [];
