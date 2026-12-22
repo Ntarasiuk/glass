@@ -30,12 +30,7 @@ for (const name of o.link.split(',')) {
       const sessions = [];
       page.on('console', (m) => { if (/session killed|status: disconnected/.test(m.text())) sessions.push(m.text()); });
       await page.addInitScript(() => localStorage.setItem('glass.bench', '1'));
-      if (shaper.port) {
-        await page.route('**/config.json', async (route) => {
-          const r = await route.fetch();
-          route.fulfill({ response: r, json: { ...(await r.json()), wtPort: shaper.port } });
-        });
-      }
+      if (shaper.port) await page.addInitScript((port) => localStorage.setItem('glass.wtPort', port), shaper.port);
       await page.goto(`${host.base}/#t=${host.token}`);
       try {
         await page.waitForFunction(() => window.glassFirstFrame !== undefined, null, { timeout: Number(o.timeout) * 1000 });

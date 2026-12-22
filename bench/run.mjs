@@ -237,7 +237,7 @@ async function run(o, browser, introducer, workload, linkName) {
     const page = await context.newPage();
     await page.addInitScript((o) => {
       localStorage.setItem('glass.bench', '1');
-      // Userspace shaping: the page's own copy of the config points at the shaper too.
+      // Userspace shaping: the viewer connects to the shaper instead of the host.
       if (o.wtPort) localStorage.setItem('glass.wtPort', String(o.wtPort));
       // Over 60: the page says its screen is that fast (headless Chrome animates at 60), so
       // the host sends what --fps allows.
@@ -251,13 +251,6 @@ async function run(o, browser, introducer, workload, linkName) {
       url = JSON.parse(host.cli('link', '--anywhere', '--json')).url;
     } else {
       url = `${host.base}/#t=${host.token}`;
-      // Userspace shaping: point the viewer at the shaper instead of the host.
-      if (shaper.port) {
-        await page.route('**/config.json', async (route) => {
-          const r = await route.fetch();
-          route.fulfill({ response: r, json: { ...(await r.json()), wtPort: shaper.port } });
-        });
-      }
     }
     const started = Date.now();
     await page.goto(url);

@@ -24,6 +24,8 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Viewer
 
+- **Glass opens much faster the second time.** Your browser keeps the viewer's files until they change: on a link with a 150 ms round trip, opening it again went from 4.3 s to 0.3 s, and the first time from 4.5 s to 3.6 s with half the download. Thanks to ddedic.
+- **It connects while the page is still loading**, and the first picture comes one round trip sooner. Thanks to ddedic.
 - **Long sessions no longer use more and more memory.** The viewer kept a little of every packet for as long as it was connected.
 - **Your microphone works when this device's speakers don't.** Chrome stopped it after a second if the sound output was stuck.
 - **Lighter on phones and tablets.** The drawing layer is only over the picture while someone draws.
