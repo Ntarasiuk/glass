@@ -39,8 +39,10 @@ export default {
     // Analytics (src/agentlens/) sees pages, downloads and agent-facing files. Real-time and machine
     // traffic passes straight through: signaling, JSON APIs, WebSocket upgrades, and the /app/ viewer
     // (latency-critical, and a remote screen session is nobody's pageview).
+    // Nor /computers: clicks are sent with the text clicked, which there is the names of
+    // someone's computers, and the docs promise that page has none.
     const path = new URL(request.url).pathname;
-    if (path.startsWith('/signal/') || path.startsWith('/api/') || path === '/app' || path.startsWith('/app/') || request.headers.get('upgrade')) {
+    if (path.startsWith('/signal/') || path.startsWith('/api/') || path === '/app' || path.startsWith('/app/') || path === '/computers' || request.headers.get('upgrade')) {
       return route(request, env, ctx);
     }
     return withAgentLens(request, env, ctx, (r) => route(r, env, ctx));

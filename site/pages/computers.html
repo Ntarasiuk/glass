@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <script>try{var o=localStorage.getItem('glass-os');if(o?o==='win':/Windows/.test(navigator.userAgent))document.documentElement.classList.add('os-win')}catch(e){}</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Your computers · Glass</title>
   <meta name="description" content="Which of your computers are online, and a way to open each one from anywhere.">
@@ -31,6 +32,10 @@
     .list .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: rgb(var(--ink) / 0.22); }
     .list .on .dot { background: var(--good); }
     .list .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .list a.name { color: inherit; text-decoration: none; }
+    .list a.name:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .note button.code { padding: 1px 6px; border: 0; border-radius: 6px; background: rgb(var(--ink) / 0.08); color: var(--text); font: 0.92em var(--mono); cursor: pointer; }
+    .note button.code:hover { background: rgb(var(--ink) / 0.14); }
     .list .detail { flex: none; color: var(--text-faint); font-size: 14px; }
     .list .who { flex: 1; min-width: 0; display: grid; gap: 3px; }
     .list .who .name { flex: none; }
@@ -135,6 +140,20 @@
       <ul class="list" id="mine-list"></ul>
     </section>
 
+    <section id="get" class="hidden" aria-labelledby="get-title">
+      <h2 id="get-title">New to Glass?</h2>
+      <p class="note">Run this on the computer you want to reach. It's free, and you don't need an account.</p>
+      <div class="command lg-glass-surface only-unix" data-lg-preset="control" data-copy="curl -fsSL glassdesk.dev | sh">
+        <code><span class="prompt" aria-hidden="true">$</span> curl -fsSL glassdesk.dev | sh</code>
+        <ui-button><button type="button" class="copy">Copy</button></ui-button>
+      </div>
+      <div class="command lg-glass-surface only-win" data-lg-preset="control" data-copy="irm glassdesk.dev | iex">
+        <code><span class="prompt" aria-hidden="true">&gt;</span> irm glassdesk.dev | iex</code>
+        <ui-button><button type="button" class="copy">Copy</button></ui-button>
+      </div>
+      <p class="hint"><span class="only-unix">In Terminal (macOS 13+ or Linux).</span><span class="only-win">In PowerShell (Windows 10 or 11).</span> <ui-button><button type="button" class="os-switch"><span class="only-unix">On Windows?</span><span class="only-win">On a Mac or Linux?</span></button></ui-button></p>
+    </section>
+
     <section aria-labelledby="account-title">
       <h2 id="account-title">Your account</h2>
       <p class="note" id="account-note"></p>
@@ -194,14 +213,36 @@
     const REMOTES_KEY = 'glass.remotes';
     const REFRESH_MS = 30_000;
     const $ = (id) => document.getElementById(id);
-    /** Sets a note's text; `like this` becomes code. */
+    /** Sets a note's text as it is: for anything with a computer's name in it, or from the server. */
+    function tell(id, text) {
+      delete $(id).dataset.said;
+      $(id).textContent = text;
+    }
+    /** Sets a note's text; `like this` becomes a command that copies when pressed. */
     function say(id, text) {
+      // Said again on every refresh: left alone, so "Copied" (or a selection) stays.
+      if ($(id).dataset.said === text) return;
       $(id).replaceChildren(...text.split('`').map((part, i) => {
         if (!(i % 2)) return part;
-        const code = document.createElement('code');
+        const code = document.createElement('button');
+        code.type = 'button';
+        code.className = 'code';
         code.textContent = part;
+        code.title = 'Copy';
+        code.setAttribute('aria-label', `Copy ${part}`);
+        code.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(part);
+          } catch {
+            getSelection().selectAllChildren(code);
+            return;
+          }
+          code.textContent = 'Copied';
+          setTimeout(() => { code.textContent = part; }, 1600);
+        });
         return code;
       }));
+      $(id).dataset.said = text;
     }
     const remotes = () => { try { return JSON.parse(localStorage.getItem(REMOTES_KEY) ?? '[]'); } catch { return []; } };
     const saveRemotes = (list) => { try { localStorage.setItem(REMOTES_KEY, JSON.stringify(list)); } catch {} };
@@ -240,9 +281,10 @@
       if (on) li.className = 'on';
       const dot = document.createElement('span');
       dot.className = 'dot';
-      const label = document.createElement('span');
+      const label = document.createElement(href ? 'a' : 'span');
       label.className = 'name';
       label.textContent = name;
+      if (href) label.href = href;
       const who = document.createElement('span');
       who.className = 'who';
       who.append(label);
@@ -303,6 +345,8 @@
       return btoa(String.fromCharCode(...digest)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
 
+    // What the last answer said, kept when one doesn't come (a tablet waking before its Wi-Fi).
+    let lastOnline = {};
     async function showBrowser() {
       const list = remotes();
       $('browser').classList.toggle('hidden', !list.length && Boolean(account));
@@ -311,9 +355,10 @@
         $('browser-list').replaceChildren();
         return;
       }
-      $('browser-note').textContent = 'Opened from this browser before.';
+      say('browser-note', 'Opened from this browser before.');
       const ids = await Promise.all(list.map((c) => hostId(c.key).catch(() => '')));
-      const { online = {} } = await fetch(`/signal/online?ids=${ids.filter(Boolean).join(',')}`).then((r) => r.json()).catch(() => ({}));
+      const { online = lastOnline } = await fetch(`/signal/online?ids=${ids.filter(Boolean).join(',')}`).then((r) => r.json()).catch(() => ({}));
+      lastOnline = online;
       const forget = (key) => () => {
         saveRemotes(remotes().filter((c) => c.key !== key));
         showBrowser();
@@ -396,9 +441,18 @@
     }
 
     async function showAccount() {
-      ({ account } = await api('/api/account').catch(() => ({ account: null })));
+      const got = await api('/api/account').catch(() => null);
+      if (got) ({ account } = got);
+      // (Signed in, it's known once the list has come: showMine.)
+      if (!account) showGetGlass();
+      if (!got && !account) {
+        // Not the same as signed out.
+        say('account-note', 'Couldn\'t reach glassdesk.dev. Check your connection.');
+        $('account-actions').replaceChildren(button('Try again', async () => {}));
+        return;
+      }
       if (!window.PublicKeyCredential) {
-        $('account-note').textContent = 'This browser can\'t use passkeys.';
+        say('account-note', 'This browser can\'t use passkeys.');
         $('account-actions').replaceChildren();
         return;
       }
@@ -411,7 +465,7 @@
         );
         return;
       }
-      $('account-note').textContent = `Signed in with a passkey${account.passkeys > 1 ? ` (this account has ${account.passkeys})` : ''}.`;
+      say('account-note', `Signed in with a passkey${account.passkeys > 1 ? ` (this account has ${account.passkeys})` : ''}.`);
       $('account-actions').replaceChildren(
         button('Sign out', () => api('/api/account/session', { method: 'DELETE' })),
         button('Add a passkey', createPasskey),
@@ -462,7 +516,8 @@
       if (r.firewall !== undefined) add(r.firewall ? 'firewall on' : 'firewall off', !r.firewall);
       if (r.battery !== undefined) add(`battery ${r.battery}%`, r.battery < 15);
       add(r.uptime_h !== undefined && (r.uptime_h < 48 ? `up ${r.uptime_h} h` : `up ${Math.round(r.uptime_h / 24)} days`));
-      add(r.version && `Glass ${r.version}`);
+      const old = atLeast(r.version, latest) === false;
+      add(r.version && `Glass ${r.version}${old ? ` (${latest} is out)` : ''}`, old);
       add(r.at && `reported ${ago(r.at)}`, r.at && Date.now() - r.at > 3 * 3600_000);
       return out;
     }
@@ -561,7 +616,7 @@
     async function showApp(code) {
       if (appDone) {
         $('claim-title').textContent = `The Glass app on ${appDone} is signed in`;
-        $('claim-note').textContent = 'Go back to it: your computers are listed there now.';
+        say('claim-note', 'Go back to it: your computers are listed there now.');
         $('claim-actions').replaceChildren(claimButton('OK', async () => { appDone = null; showApps(); }));
         return;
       }
@@ -570,17 +625,17 @@
         ({ name } = await api(`/api/account/app?code=${encodeURIComponent(code)}`));
       } catch (e) {
         $('claim-title').textContent = 'This link doesn\'t work';
-        $('claim-note').textContent = e.message;
+        tell('claim-note', e.message);
         $('claim-actions').replaceChildren(claimButton('OK', async () => dropApp()));
         return;
       }
       $('claim-title').textContent = `Sign in the Glass app on ${name}?`;
       if (!account) {
-        $('claim-note').textContent = 'Sign in or create an account below, then say yes here.';
+        say('claim-note', 'Sign in or create an account below, then say yes here.');
         $('claim-actions').replaceChildren(claimButton('Not now', async () => dropApp(), 'quiet'));
         return;
       }
-      $('claim-note').textContent = 'Only if you pressed Sign in in the Glass app on that computer just now. It will list your computers and whether they\'re online; opening one still takes that computer\'s own sign-in.';
+      say('claim-note', 'Only if you pressed Sign in in the Glass app on that computer just now. It will list your computers and whether they\'re online; opening one still takes that computer\'s own sign-in.');
       $('claim-actions').replaceChildren(
         claimButton('Sign it in', async () => {
           await api('/api/account/app', { method: 'POST', body: { code } });
@@ -670,6 +725,12 @@
     }
 
     let mineList = [];
+    /** How to get Glass, for someone with no computers here yet. */
+    function showGetGlass() {
+      // (A link made by Glass brought them here: they have it.)
+      const has = mineList.length || remotes().length || pendingClaim() || pendingManage() || pendingApp() || pendingGrant();
+      $('get').classList.toggle('hidden', Boolean(has));
+    }
     function drawMine() {
       const q = $('find').value.trim().toLowerCase();
       const shown = mineList.filter((c) => !q || [c.name, c.online ? 'online' : 'offline', ...metaFor(c).map((f) => f.text)].join(' ').toLowerCase().includes(q));
@@ -700,8 +761,23 @@
       $('mine').classList.toggle('hidden', !account);
       $('browser').classList.toggle('hidden', !remotes().length && Boolean(account));
       if (!account) return;
-      const { computers = [] } = await api('/api/account/computers').catch(() => ({}));
+      const got = await api('/api/account/computers').catch((e) => e);
+      if (got.status === 401) {
+        // Signed out meanwhile (from another tab, or it ran out).
+        account = null;
+        mineList = [];
+        $('mine').classList.add('hidden');
+        await showAccount();
+        return;
+      }
+      if (!got.computers) {
+        // No answer isn't an empty list: what was here stays.
+        say('mine-note', 'Couldn\'t refresh just now. This tries again by itself.');
+        return;
+      }
+      const { computers } = got;
       mineList = computers;
+      showGetGlass();
       const [p, v] = await Promise.all([api('/api/account/policy').catch(() => null), fetch('/version.json').then((r) => r.json()).catch(() => ({}))]);
       if (p) {
         const first = !policy;
@@ -711,7 +787,7 @@
       latest = v.version ?? latest;
       say('mine-note', computers.length
         ? 'Signed in on any device, these are here. A computer shows its details once you run `glass fleet on` on it.'
-        : 'To add a computer, run `glass account add` on it and open the link here.');
+        : 'To add a computer, run `glass remote on && glass account add` on it and open the link here.');
       $('find-input').classList.toggle('hidden', computers.length < 4);
       drawMine();
     }
@@ -764,7 +840,7 @@
     async function showGrant(v) {
       if (grantDone) {
         $('claim-title').textContent = grantDone.title;
-        $('claim-note').textContent = grantDone.note;
+        tell('claim-note', grantDone.note);
         $('claim-actions').replaceChildren(claimButton('OK', async () => { grantDone = null; }));
         return;
       }
@@ -773,11 +849,11 @@
       const c = computers.find((x) => x.id === hostId);
       $('claim-title').textContent = c ? `Open ${c.name}?` : 'Open a computer';
       if (!account || !c) {
-        $('claim-note').textContent = account ? 'That computer isn\'t on this account.' : 'Sign in below first.';
+        say('claim-note', account ? 'That computer isn\'t on this account.' : 'Sign in below first.');
         $('claim-actions').replaceChildren(claimButton(account ? 'OK' : 'Not now', async () => dropGrant(), 'quiet'));
         return;
       }
-      $('claim-note').textContent = `Only if you just opened ${c.name} in Glass, on this device or another. Your passkey lets that one use it for 30 days.`;
+      tell('claim-note', `Only if you just opened ${c.name} in Glass, on this device or another. Your passkey lets that one use it for 30 days.`);
       $('claim-actions').replaceChildren(
         claimButton('Confirm with your passkey', async () => {
           let out;
@@ -809,11 +885,11 @@
       const c = computers.find((x) => x.id === hostId);
       $('claim-title').textContent = c ? `Let your account manage ${c.name}?` : 'Manage a computer';
       if (!account || !c) {
-        $('claim-note').textContent = account ? 'That computer isn\'t on your account. Add it first with `glass account add`, then run `glass fleet manage` again.' : 'Sign in below first, then come back to this link.';
+        say('claim-note', account ? 'That computer isn\'t on your account. Add it first with `glass account add`, then run `glass fleet manage` again.' : 'Sign in below first, then come back to this link.');
         $('claim-actions').replaceChildren(claimButton(account ? 'OK' : 'Not now', async () => dropManage(), 'quiet'));
         return;
       }
-      $('claim-note').textContent = `Anyone signed in to this account will be able to ask ${c.name} to refresh its details, update or restart Glass, restart the computer and run its approved scripts. Each one needs your passkey: your fingerprint, face or PIN. Only do this for a computer you're setting up yourself, now.`;
+      tell('claim-note', `Anyone signed in to this account will be able to ask ${c.name} to refresh its details, update or restart Glass, restart the computer and run its approved scripts. Each one needs your passkey: your fingerprint, face or PIN. Only do this for a computer you're setting up yourself, now.`);
       $('claim-actions').replaceChildren(
         claimButton('Allow', async () => { await enrollManager(hostId, pin); dropManage(); }, 'primary'),
         claimButton('Not now', async () => dropManage(), 'quiet'),
@@ -835,20 +911,20 @@
         ({ name } = await api(`/api/account/claim?code=${encodeURIComponent(code)}`));
       } catch (e) {
         $('claim-title').textContent = 'This link doesn\'t work';
-        $('claim-note').textContent = e.message;
+        tell('claim-note', e.message);
         $('claim-actions').replaceChildren(claimButton('OK', async () => dropClaim()));
         return;
       }
       $('claim-title').textContent = `Add ${name}?`;
       if (!account) {
-        $('claim-note').textContent = `Sign in or create an account below, then add ${name} to it.`;
+        tell('claim-note', `Sign in or create an account below, then add ${name} to it.`);
         $('claim-actions').replaceChildren(claimButton('Not now', async () => dropClaim(), 'quiet'));
         return;
       }
       const open = pendingOpen();
-      $('claim-note').textContent = open
+      tell('claim-note', open
         ? 'Only add a computer you\'re setting up yourself, right now: it shows on your account, and your passkey can open it from the Glass app on your other computers.'
-        : 'Only add a computer you\'re setting up yourself, right now: it shows on your account and opens from here.';
+        : 'Only add a computer you\'re setting up yourself, right now: it shows on your account and opens from here.');
       $('claim-actions').replaceChildren(
         claimButton(`Add ${name}`, async () => {
           await api('/api/account/computers', { method: 'POST', body: { claim: code } });

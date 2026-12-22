@@ -662,7 +662,7 @@ Hyprland keeps its own Super shortcuts. In fullscreen (Ctrl+Shift+F), Chromium's
 - The file browser is for the computer's owner only (not links or guests), sees only the home folder (no `..`, no symlinks out), and moves to the Trash rather than deleting.
 - Fleet (opt-in) sends a computer's details to your glassdesk.dev account and lets that account ask for a fixed set of actions, each signed by your passkey and checked by the computer itself. See [Glass Fleet](#glass-fleet-new) for what's sent and what can and can't happen.
 - Notifications are the one thing that leaves your network: the computer sends them through your browser's push service (Apple, Google, Mozilla or Microsoft), encrypted end to end (RFC 8291), so the push service can't read them. Only devices you turn them on for get them; guests only ever get messages.
-- The glassdesk.dev website uses Google Analytics on its pages (not on the remote viewer at glassdesk.dev/app), counts downloads using a salted hash of the IP address (no raw IPs stored) and stores feedback you choose to send, which is emailed to the maintainer. Downloads are also counted in Google Analytics under that same hash, with the country. The installer says which version it replaces, if any, so updates are counted apart from new installs. The Glass app itself sends nothing to glassdesk.dev except feedback you submit, its check for a new version, and, when you run `glass account add`, the computer's name and public key (plus, only if you run `glass fleet on`, the details listed under *Glass Fleet*). The /computers page loads no analytics.
+- The glassdesk.dev website uses AgentLens, cookieless analytics served from glassdesk.dev itself, on its pages (not on the remote viewer at glassdesk.dev/app, nor on /computers): page views, clicks, speed and errors, and recordings of some visits with the text on the page masked. It counts downloads using a salted hash of the IP address (no raw IPs stored) and stores feedback you choose to send, which is emailed to the maintainer. Downloads are also counted in AgentLens under that same hash, with the country. The installer says which version it replaces, if any, so updates are counted apart from new installs. The Glass app itself sends nothing to glassdesk.dev except feedback you submit, its check for a new version, and, when you run `glass account add`, the computer's name and public key (plus, only if you run `glass fleet on`, the details listed under *Glass Fleet*). The /computers page loads no analytics.
 
 ## Code signing policy
 
@@ -680,7 +680,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 - Host: macOS 13 Ventura or newer (Apple Silicon or Intel), or Linux (x86_64 or ARM64) with PipeWire and either a Wayland compositor that supports the ScreenCast portal or an X11 session with XTEST, or Windows 10 or 11 (x64 or Arm, beta).
 - Viewer: a browser with WebTransport and WebCodecs, such as Safari 26.4+ on iPadOS/iOS/macOS, or current Chrome, Edge, or Firefox.
-- Remote access: Tailscale on both devices with HTTPS Certificates enabled for the tailnet (free plan works).
+- Remote access: nothing else with `glass link` or a glassdesk.dev account. To use your own tailnet instead: Tailscale on both devices, with HTTPS Certificates enabled for the tailnet (the free plan works).
 
 ## Troubleshooting
 

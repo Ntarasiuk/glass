@@ -56,6 +56,14 @@ test('browsers get the landing page with structured data', async () => {
   assert.match(html, /curl -fsSL glassdesk\.dev \| sh/);
 });
 
+test('the page that lists someone\'s computers carries no analytics, as the docs say', async () => {
+  const BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15';
+  assert.match(await (await get('/docs', BROWSER)).text(), /window\.agentlens/);
+  const page = await get('/computers', BROWSER);
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(await page.text(), /window\.agentlens|__ale/);
+});
+
 test('the remote-access client is served at /app/, where its relative URLs resolve', async () => {
   const res = await get('/app/');
   assert.equal(res.status, 200);
