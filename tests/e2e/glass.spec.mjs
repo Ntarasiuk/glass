@@ -299,8 +299,8 @@ test.describe('displays', () => {
     await toolbarClick(page, 'btn-displays');
     const items = page.locator('#displays-panel [role^="menuitem"]');
     // Two displays, "All displays", "Use as a second display", the resolution choices
-    // (Auto, This Mac), Sharp text, then the test host's two windows (Apps).
-    await expect(items).toHaveCount(9);
+    // (Auto, This Mac), Low data, Sharp text, then the test host's two windows (Apps).
+    await expect(items).toHaveCount(10);
     await expect(items.nth(2)).toContainText('All displays');
     await expect(items.nth(3)).toContainText('Use as a second display');
     await expect(items.nth(4)).toContainText('Auto');

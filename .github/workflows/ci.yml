@@ -20,6 +20,7 @@ jobs:
       host: ${{ steps.f.outputs.host }}
       site: ${{ steps.f.outputs.site }}
       key: ${{ steps.passed.outputs.key }}
+      linux-key: ${{ steps.passed.outputs.linux-key }}
       macos: ${{ steps.passed.outputs.macos }}
       linux: ${{ steps.passed.outputs.linux }}
       windows: ${{ steps.passed.outputs.windows }}
@@ -34,6 +35,8 @@ jobs:
               - 'crates/**'
               - 'web/**'
               - 'tests/unit/**'
+              - 'tests/e2e/**'
+              - 'site/src/**'
               - 'packaging/**'
               - 'scripts/winget.mjs'
               - 'Cargo.*'
@@ -57,13 +60,17 @@ jobs:
                      HEAD:Cargo.toml HEAD:Cargo.lock HEAD:.github/workflows/host.yml
                    rustc --version; } | git hash-object --stdin )
           echo "key=$key" >> "$GITHUB_OUTPUT"
+          # Linux also runs the browser tests, which remote access makes read the site's Worker.
+          linux_key=$( { echo "$key"; git rev-parse HEAD:tests/e2e HEAD:site/src; } | git hash-object --stdin )
+          echo "linux-key=$linux_key" >> "$GITHUB_OUTPUT"
           # main builds anyway when its dependencies changed: that build saves the caches PRs start from.
           if [ "$GITHUB_REF" = refs/heads/main ] && ! git diff --quiet HEAD^ HEAD -- Cargo.lock '*Cargo.toml'; then
             exit 0
           fi
           for os in macos linux windows; do
-            runner=$os-latest; [ $os = linux ] && runner=ubuntu-latest
-            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-pass-$runner-$key" \
+            runner=$os-latest; k=$key
+            [ $os = linux ] && { runner=ubuntu-latest; k=$linux_key; }
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ci-pass-$runner-$k" \
               --jq "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_repository_id == $GITHUB_REPOSITORY_ID)] | length")
             [ "${n:-0}" -gt 0 ] || continue
             # main still builds when its incremental cache (host.yml) is a day old, so pull
@@ -81,7 +88,7 @@ jobs:
             echo "::notice::$os already passed with this exact code; not building it again"
           done
 
-  # Build and unit tests on each OS (host.yml). The browser e2e suite runs locally only.
+  # Build and unit tests on each OS, and the browser e2e suite on Linux (host.yml).
   macos:
     name: macOS
     needs: changes
@@ -94,7 +101,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.host == 'true' && needs.changes.outputs.linux != 'passed'
     uses: ./.github/workflows/host.yml
-    with: { os: ubuntu-latest, pass-key: 'ci-pass-ubuntu-latest-${{ needs.changes.outputs.key }}' }
+    with: { os: ubuntu-latest, pass-key: 'ci-pass-ubuntu-latest-${{ needs.changes.outputs.linux-key }}' }
 
   windows:
     name: Windows
