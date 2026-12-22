@@ -99,6 +99,7 @@ static BIGGEST_KEYFRAME: AtomicU32 = AtomicU32::new(0);
 /// Refreshes real capture sends after a change: 12 a second, stopping after 3 tiny ones.
 const STILL_REFRESH_EVERY: Duration = Duration::from_millis(83);
 const STILL_TINY: usize = 1024;
+const TYPING_EVERY: Duration = Duration::from_millis(200);
 
 pub fn enable() {
     ENABLED.store(true, Ordering::Relaxed);
@@ -383,6 +384,8 @@ fn pattern_loop(
     let mut last_encoded = None;
     // Still workload: tiny refreshes so far, and when the last frame went (None: settled).
     let mut still = (0, None::<Instant>);
+    let mut typed = Instant::now();
+    let hold = std::env::var("GLASS_TEST_HOLD").as_deref() == Ok("1");
     loop {
         next += Duration::from_secs_f64(1.0 / fps as f64);
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
@@ -391,6 +394,16 @@ fn pattern_loop(
             continue;
         }
         crate::flow::set_frame_rate(s as u8, fps);
+        if bench() == Some(Bench::Typing) && !keyframe.load(Ordering::Relaxed) {
+            if typed.elapsed() < TYPING_EVERY {
+                continue;
+            }
+            typed = Instant::now();
+        }
+        // Like real capture (GLASS_TEST_HOLD=1): no new frame while a viewer's link is full.
+        if hold && bench().is_some() && !keyframe.load(Ordering::Relaxed) && crate::flow::held(s as u8) {
+            continue;
+        }
         if bench() == Some(Bench::Still) && !keyframe.load(Ordering::Relaxed) {
             // Nothing changes: only a refresh that's due.
             if still.1.is_none_or(|at: Instant| at.elapsed() < STILL_REFRESH_EVERY) {
@@ -506,6 +519,9 @@ enum Bench {
     /// Blocks of noise that change every frame: more than any bitrate can carry, so the
     /// encoder presses against its target and the adaptive rate has to find the link's.
     Noise,
+    /// Typing: the still page with one small change five times a second and nothing in
+    /// between, so a frame that's lost has nothing right behind it to show that it was.
+    Typing,
 }
 
 fn bench() -> Option<Bench> {
@@ -515,6 +531,7 @@ fn bench() -> Option<Bench> {
         Ok("scroll") => Some(Bench::Scroll),
         Ok("still") => Some(Bench::Still),
         Ok("noise") => Some(Bench::Noise),
+        Ok("typing") => Some(Bench::Typing),
         _ => None,
     })
 }

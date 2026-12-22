@@ -472,6 +472,11 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
     // Sent fragments, kept a moment for viewers that ask for lost ones again.
     let mut sent_frames = crate::retransmit::SentFrames::default();
     let nack_on = Arc::new(AtomicBool::new(false));
+    // Parity with each frame, for viewers that rebuild a lost fragment from it ("fec").
+    let fec_on = Arc::new(AtomicBool::new(false));
+    // When this viewer last asked for something again: its link is losing packets.
+    let mut lost_at: Option<std::time::Instant> = None;
+    let mut late_parity = LateParity::default();
 
     // The page pings every 500 ms; a session that stops hearing from it is a page that's
     // gone (Safari can keep a dead page's connection alive), or one suspended in the
@@ -592,7 +597,8 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         }
                         link.drained(datagrams_queued(&conn, datagram_capacity), now);
                         let sent = nack_on.load(Ordering::Relaxed).then_some(&mut sent_frames);
-                        let (id, bytes) = send_frame(&conn, &frame, next_id, sent)?;
+                        let fec = fec_on.load(Ordering::Relaxed).then(|| lost_at.is_some_and(|t| now.duration_since(t) < FEC_AFTER_LOSS));
+                        let (id, bytes) = send_frame(&conn, &frame, next_id, sent, fec, &mut late_parity)?;
                         if bytes > 0 {
                             link.sent(frame.stream, id, bytes, now);
                         }
@@ -600,6 +606,12 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                     } else {
                         // Keep ids moving so a resumed client sees a gap and waits for a keyframe.
                         *next_id = next_id.wrapping_add(1);
+                    }
+                }
+                _ = tokio::time::sleep_until(late_parity.due().unwrap_or_else(std::time::Instant::now).into()), if late_parity.due().is_some() => {
+                    for dgram in late_parity.take(std::time::Instant::now()) {
+                        link.other(dgram.len());
+                        conn.send_datagram(dgram)?;
                     }
                 }
                 changed = cursor.changed(), if local_cursor.load(Ordering::Relaxed) => {
@@ -647,6 +659,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         }
                         Some(&KIND_NACK) if authed.load(Ordering::Relaxed) => {
                             if let Some((stream, id, fragments)) = glass_proto::read_nack(&dgram) {
+                                lost_at = Some(std::time::Instant::now());
                                 match sent_frames.again(stream, id, &fragments) {
                                     Some(dgrams) => {
                                         for d in dgrams {
@@ -670,6 +683,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                                     info!("{peer}: frames acknowledged: pacing video by them");
                                 }
                                 let now = std::time::Instant::now();
+                                late_parity.acked(stream, id);
                                 link.acked_waited(stream, id, std::time::Duration::from_micros(waited_us), now);
                                 flow.update(&mut link, now);
                             }
@@ -690,6 +704,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         keyed: keyed.clone(),
                         sized: sized.clone(),
                         nack_on: nack_on.clone(),
+                        fec_on: fec_on.clone(),
                         ctl_tx: ctl_tx.clone(),
                         relayed: relayed.clone(),
                         perms: perms.clone(),
@@ -721,6 +736,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         keyed: keyed.clone(),
                         sized: sized.clone(),
                         nack_on: nack_on.clone(),
+                        fec_on: fec_on.clone(),
                         ctl_tx: ctl_tx.clone(),
                         relayed: relayed.clone(),
                         perms: perms.clone(),
@@ -760,6 +776,8 @@ struct SessionCtx {
     sized: Arc<FirstSize>,
     /// The viewer asks for lost fragments again ("nack" in hello's codecs).
     nack_on: Arc<AtomicBool>,
+    /// The viewer rebuilds lost fragments from parity ("fec" in hello's codecs).
+    fec_on: Arc<AtomicBool>,
     ctl_tx: mpsc::UnboundedSender<ServerMsg>,
     /// The real address of a WebRTC viewer (the connection itself is loopback).
     relayed: Option<crate::remote::Relay>,
@@ -1397,6 +1415,7 @@ async fn control(
     // System audio as Opus where the viewer decodes it (WebCodecs); PCM otherwise (Safari < 26).
     ctx.audio.set_opus(codecs.iter().any(|c| c == "opus"));
     ctx.nack_on.store(codecs.iter().any(|c| c == "nack"), Ordering::Relaxed);
+    ctx.fec_on.store(codecs.iter().any(|c| c == "fec") && std::env::var("GLASS_FEC").as_deref() != Ok("0"), Ordering::Relaxed);
     let mut sharp_on = false;
     let thumbs_busy = Arc::new(AtomicBool::new(false));
     let thumbs_sent = Arc::new(std::sync::Mutex::new(crate::thumbs::Sent::default()));
@@ -3325,6 +3344,65 @@ async fn uni_stream(ctx: SessionCtx, mut stream: RecvStream) -> Result<()> {
     Ok(())
 }
 
+/// Frames of up to this many fragments carry parity on any link: it costs one small datagram.
+const FEC_ALWAYS_UP_TO: usize = 2;
+/// Larger frames carry it for this long after the viewer last asked for a lost fragment.
+const FEC_AFTER_LOSS: Duration = Duration::from_secs(30);
+/// A small frame's parity goes this long after it: sent together, QUIC packs the two into one
+/// packet, and they'd be lost together.
+const PARITY_AFTER: Duration = Duration::from_millis(10);
+/// A frame nothing has followed, and that the viewer hasn't said it has, gets a parity datagram
+/// (again) this long after it. Lost whole, it leaves no gap to notice: the picture would stay
+/// behind until something changes. Parity tells the viewer of it, and it asks for the rest.
+/// Then after twice as long, and so on, up to [`LAST_FRAME_UP_TO`].
+const LAST_FRAME_AFTER: Duration = Duration::from_millis(80);
+const LAST_FRAME_UP_TO: Duration = Duration::from_millis(640);
+
+/// Parity waiting for its moment.
+#[derive(Default)]
+struct LateParity(Vec<LateParityOf>);
+
+struct LateParityOf {
+    due: std::time::Instant,
+    stream: u8,
+    id: u32,
+    /// Only while it's the stream's last frame: how long it waited this time.
+    last: Option<Duration>,
+    dgram: Vec<u8>,
+}
+
+impl LateParity {
+    /// Frame `id` went out on `stream`, with (the first of) its parity to send if it's needed.
+    fn sent(&mut self, stream: u8, id: u32, small: bool, dgram: Option<Vec<u8>>, now: std::time::Instant) {
+        self.0.retain(|p| p.stream != stream || p.last.is_none());
+        let Some(dgram) = dgram else { return };
+        if small {
+            self.0.push(LateParityOf { due: now + PARITY_AFTER, stream, id, last: None, dgram: dgram.clone() });
+        }
+        self.0.push(LateParityOf { due: now + LAST_FRAME_AFTER, stream, id, last: Some(LAST_FRAME_AFTER), dgram });
+    }
+
+    /// The viewer has the frame.
+    fn acked(&mut self, stream: u8, id: u32) {
+        self.0.retain(|p| (p.stream, p.id) != (stream, id));
+    }
+
+    fn due(&self) -> Option<std::time::Instant> {
+        self.0.iter().map(|p| p.due).min()
+    }
+
+    /// The datagrams whose time has come.
+    fn take(&mut self, now: std::time::Instant) -> Vec<Vec<u8>> {
+        let due: Vec<_> = self.0.extract_if(.., |p| p.due <= now).collect();
+        for p in &due {
+            if let Some(waited) = p.last.filter(|w| *w < LAST_FRAME_UP_TO) {
+                self.0.push(LateParityOf { due: now + waited * 2, last: Some(waited * 2), dgram: p.dgram.clone(), ..*p });
+            }
+        }
+        due.into_iter().map(|p| p.dgram).collect()
+    }
+}
+
 /// Frame ids are per session so the client sees a gap only when this session lost a frame.
 /// Returns the frame's id and the bytes sent (0 if test mode dropped it).
 fn send_frame(
@@ -3332,8 +3410,11 @@ fn send_frame(
     frame: &EncodedFrame,
     next_id: &mut u32,
     sent: Option<&mut crate::retransmit::SentFrames>,
+    fec: Option<bool>,
+    late_parity: &mut LateParity,
 ) -> Result<(u32, usize)> {
-    let max = conn.max_datagram_size().unwrap_or(1200);
+    // Parity is 4 bytes longer than what it stands for, and has to fit too.
+    let max = conn.max_datagram_size().unwrap_or(1200) - if fec.is_some() { glass_proto::PARITY_HEADER_LEN - glass_proto::VIDEO_HEADER_LEN } else { 0 };
     let id = *next_id;
     *next_id = next_id.wrapping_add(1);
     // Test-mode fault injection: a dropped frame leaves a gap in the ids.
@@ -3368,6 +3449,19 @@ fn send_frame(
     for dgram in &dgrams {
         bytes += dgram.len();
         conn.send_datagram(dgram.as_slice())?;
+    }
+    // A small frame always (a keystroke's worth of picture, and nothing may follow it to
+    // show it was lost); a large one only on a link that has been losing packets.
+    if let Some(lossy) = fec {
+        let small = dgrams.len() <= FEC_ALWAYS_UP_TO;
+        let parity = glass_proto::parity(&dgrams);
+        late_parity.sent(frame.stream, id, small, parity.first().cloned(), std::time::Instant::now());
+        if lossy && !small {
+            for dgram in parity {
+                bytes += dgram.len();
+                conn.send_datagram(dgram)?;
+            }
+        }
     }
     if let Some(sent) = sent {
         sent.remember(frame.stream, id, dgrams);
@@ -3969,6 +4063,38 @@ mod tests {
     fn identity() -> Identity {
         let _ = rustls::crypto::ring::default_provider().install_default();
         Identity::self_signed(["localhost"]).unwrap()
+    }
+
+    #[test]
+    fn parity_follows_a_small_frame_and_the_last_one_until_its_acknowledged() {
+        let t0 = std::time::Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut late = LateParity::default();
+        assert_eq!(late.due(), None);
+        late.sent(0, 1, true, Some(vec![1]), t0);
+        late.sent(1, 1, false, Some(vec![2]), t0);
+        assert!(late.take(at(5)).is_empty(), "not in the frame's own packet");
+        // Another frame follows: the first one's parity still goes, but only the once.
+        late.sent(0, 2, true, Some(vec![3]), at(5));
+        assert_eq!(late.take(at(15)), [vec![1], vec![3]]);
+        assert_eq!(late.take(at(100)), [vec![2], vec![3]], "each stream's last frame, large or small");
+        // Unanswered, it goes again less and less often, then not at all.
+        late.acked(1, 1);
+        let mut again = Vec::new();
+        while let Some(due) = late.due() {
+            again.push(due.duration_since(at(100)).as_millis());
+            assert_eq!(late.take(due), [vec![3]]);
+        }
+        assert_eq!(again, [160, 480, 1120]);
+        // It arrived: nothing more to send. Another stream's frame of that number says nothing.
+        late.sent(0, 3, true, Some(vec![4]), t0);
+        late.acked(1, 3);
+        assert_eq!(late.due(), Some(t0 + PARITY_AFTER));
+        late.acked(0, 3);
+        assert_eq!(late.due(), None);
+        // A viewer that can't use parity gets none.
+        late.sent(0, 4, true, None, t0);
+        assert_eq!(late.due(), None);
     }
 
     #[test]

@@ -262,6 +262,71 @@ pub fn fragment_with_flags(
         .collect()
 }
 
+/// host -> client: what rebuilds one lost fragment of a frame without asking (see
+/// [`parity`]), for viewers that say they use it (hello `codecs` has "fec").
+pub const KIND_PARITY: u8 = 11;
+/// A [`VideoHeader`] (kind [`KIND_PARITY`], and the group's number where a fragment has its
+/// index), then groups u16 | last fragment's length u16, then the group's payloads XORed.
+pub const PARITY_HEADER_LEN: usize = VIDEO_HEADER_LEN + 4;
+/// Fragments one parity datagram stands for, at most: one in this many may be lost.
+pub const PARITY_GROUP: usize = 16;
+
+/// Parity for a frame's datagrams (from [`fragment_with_flags`], made 4 bytes under the
+/// largest datagram so these fit). Fragment `i` belongs to group `i % groups`, so a run of
+/// losses in a row lands in different groups; any one fragment lost from a group is
+/// rebuilt from the rest of it and its parity. A frame of one fragment gets its copy.
+pub fn parity(dgrams: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let Some(last) = dgrams.last() else { return Vec::new() };
+    let groups = dgrams.len().div_ceil(PARITY_GROUP);
+    let longest = dgrams[0].len() - VIDEO_HEADER_LEN;
+    let last_len = (last.len() - VIDEO_HEADER_LEN) as u16;
+    (0..groups)
+        .map(|g| {
+            let mut out = vec![0u8; PARITY_HEADER_LEN + longest];
+            out[..VIDEO_HEADER_LEN].copy_from_slice(&dgrams[0][..VIDEO_HEADER_LEN]);
+            out[0] = KIND_PARITY;
+            out[2..4].copy_from_slice(&(g as u16).to_le_bytes());
+            out[VIDEO_HEADER_LEN..VIDEO_HEADER_LEN + 2].copy_from_slice(&(groups as u16).to_le_bytes());
+            out[VIDEO_HEADER_LEN + 2..PARITY_HEADER_LEN].copy_from_slice(&last_len.to_le_bytes());
+            for d in dgrams.iter().skip(g).step_by(groups) {
+                for (x, b) in out[PARITY_HEADER_LEN..].iter_mut().zip(&d[VIDEO_HEADER_LEN..]) {
+                    *x ^= b;
+                }
+            }
+            out
+        })
+        .collect()
+}
+
+/// A parity datagram's header: the frame's (its `frag_idx` is the group), how many groups
+/// the frame has, and how long its last fragment is.
+pub fn read_parity(buf: &[u8]) -> Option<(VideoHeader, u16, u16)> {
+    if buf.len() < PARITY_HEADER_LEN || buf[0] != KIND_PARITY {
+        return None;
+    }
+    let mut head = [0u8; VIDEO_HEADER_LEN];
+    head.copy_from_slice(&buf[..VIDEO_HEADER_LEN]);
+    head[0] = KIND_VIDEO;
+    let groups = u16::from_le_bytes([buf[VIDEO_HEADER_LEN], buf[VIDEO_HEADER_LEN + 1]]);
+    let last_len = u16::from_le_bytes([buf[VIDEO_HEADER_LEN + 2], buf[VIDEO_HEADER_LEN + 3]]);
+    Some((VideoHeader::read(&head)?, groups, last_len))
+}
+
+/// The one fragment of a group that's missing, from the others' payloads (`have`, in any
+/// order) and the group's parity payload: `index` is the missing one's, of `frag_count`.
+pub fn rebuild<'a>(parity: &[u8], have: impl Iterator<Item = &'a [u8]>, index: usize, frag_count: usize, last_len: usize) -> Vec<u8> {
+    let mut out = parity.to_vec();
+    for payload in have {
+        for (x, b) in out.iter_mut().zip(payload) {
+            *x ^= b;
+        }
+    }
+    if index + 1 == frag_count {
+        out.truncate(last_len);
+    }
+    out
+}
+
 /// Fletcher-16 (mod 255), mirrored in web/proto.js. Detects corrupted reassembly before
 /// a bad frame reaches the decoder.
 pub fn fletcher16(data: &[u8]) -> u16 {
@@ -693,6 +758,24 @@ mod tests {
         assert_eq!(p[0], KIND_PONG);
         assert_eq!(f64::from_le_bytes(p[8..16].try_into().unwrap()), 1234.5);
         assert_eq!(u64::from_le_bytes(p[16..24].try_into().unwrap()), 99);
+    }
+
+    #[test]
+    fn parity_rebuilds_any_one_lost_fragment_of_a_group() {
+        for len in [3usize, 1100, 1176, 1177, 5000, 40_000] {
+            let frame: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
+            let dgrams = fragment_with_flags(&frame, 1, 7, FLAG_KEYFRAME, 9, 1196);
+            let parities = parity(&dgrams);
+            assert_eq!(parities.len(), dgrams.len().div_ceil(PARITY_GROUP));
+            assert!(parities.iter().all(|p| p.len() <= 1200));
+            for lost in 0..dgrams.len() {
+                let (h, groups, last_len) = read_parity(&parities[lost % parities.len()]).unwrap();
+                assert_eq!((h.frame_id, h.frag_count as usize, h.frag_idx as usize, groups as usize), (7, dgrams.len(), lost % parities.len(), parities.len()));
+                let have = dgrams.iter().enumerate().filter(|(i, _)| *i != lost && i % parities.len() == lost % parities.len()).map(|(_, d)| &d[VIDEO_HEADER_LEN..]);
+                let got = rebuild(&parities[h.frag_idx as usize][PARITY_HEADER_LEN..], have, lost, dgrams.len(), last_len as usize);
+                assert_eq!(got, &dgrams[lost][VIDEO_HEADER_LEN..], "len {len}, lost {lost}");
+            }
+        }
     }
 
     #[test]

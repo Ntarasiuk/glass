@@ -9,6 +9,10 @@ export const KIND_AUDIO = 5;
 export const KIND_MIC = 6;
 export const KIND_AUDIO_OPUS = 7; // system audio as one Opus packet, same header as KIND_AUDIO
 export const KIND_CURSOR = 9;
+// host -> client: rebuilds one lost fragment of a frame (glass_proto::parity). A video
+// header whose fragment index is the group, then groups u16 | last fragment's length u16.
+export const KIND_PARITY = 11;
+export const PARITY_HEADER_LEN = 24;
 export const CURSOR_VISIBLE = 1;
 export const CURSOR_YOURS = 2;
 export const CURSOR_BAKED = 4;
