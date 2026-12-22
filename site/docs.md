@@ -600,7 +600,7 @@ The same one-liner installs Glass on Linux x86_64 and ARM64 (aarch64), on Waylan
 - **Audio:** the default output's monitor, through PipeWire. The viewer's microphone appears as a "Glass microphone" input while it's on.
 - **Controllers:** game controllers on the viewing device appear as a virtual Xbox 360 controller through `/dev/uinput`.
 - **Sharp text:** the lossless full-colour refresh works on Linux; HEVC 4:2:2 is macOS only.
-- **Background service:** a systemd user unit (`~/.config/systemd/user/glass.service`) tied to the graphical session. Logs: `journalctl --user -u glass` and `~/.local/state/glass/`.
+- **Background service:** a systemd user unit (`~/.config/systemd/user/glass.service`) tied to the graphical session. Logs: `journalctl --user -u glass` and `~/.local/state/glass/`. Without systemd (MX Linux with SysVinit, Void, Artix…), an XDG autostart entry (`~/.config/autostart/glass.desktop`) runs `glass supervise` when you log in to the desktop, which keeps Glass running until the session ends; its log is `~/.local/state/glass/supervisor.log`. Your desktop needs to run autostart entries (a bare window manager may not), and Glass can't keep the computer from sleeping there.
 - **Tailscale:** non-root users need to be Tailscale operators to fetch HTTPS certificates; setup offers to run `sudo tailscale set --operator=$USER`.
 
 **On X11** (XFCE, i3, xrdp sessions and other X sessions) it uses instead:

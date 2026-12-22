@@ -97,3 +97,32 @@ test('a service that was turned off is left off, and the update says so', { skip
   assert.ok(!calls.includes('bootstrap') && !calls.includes('kickstart'));
   assert.match(out, /isn't running/);
 });
+
+for (const works of [true, false]) {
+  test(`on Linux without systemd, an update restarts the supervisor (${works ? 'and says so' : 'and says if it fails'})`, { skip }, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'glass-install-'));
+    try {
+      const sh = (path, body) => { writeFileSync(path, body); chmodSync(path, 0o755); };
+      const glass = (v) => `#!/bin/sh\n[ "$1" = --version ] && echo "glass ${v}"\n[ "$1" = restart ] && { echo restart >> "$HOME/calls"; exit ${works ? 0 : 1}; }\nexit 0\n`;
+      const [home, bin, rel] = ['home', 'bin', 'site/releases'].map((d) => join(dir, d));
+      for (const d of [join(home, '.glass/bin'), join(home, '.config/autostart'), bin, rel, join(dir, 'glass/bin')]) mkdirSync(d, { recursive: true });
+      sh(join(home, '.glass/bin/glass'), glass('1.0.0'));
+      sh(join(dir, 'glass/bin/glass'), glass('1.1.0'));
+      writeFileSync(join(home, '.config/autostart/glass.desktop'), `[Desktop Entry]\nExec="${home}/.glass/bin/glass" supervise\n`);
+      const tar = join(rel, 'glass-latest-linux-x86_64.tar.gz');
+      execFileSync('tar', ['-czf', tar, '-C', dir, 'glass']);
+      writeFileSync(`${tar}.sha256`, `${createHash('sha256').update(readFileSync(tar)).digest('hex')}  x\n`);
+      sh(join(bin, 'uname'), '#!/bin/sh\n[ "$1" = -m ] && echo x86_64 || echo Linux\n');
+      const r = spawnSync('sh', [INSTALL], {
+        encoding: 'utf8',
+        env: { HOME: home, SHELL: '/bin/bash', PATH: `${bin}:${process.env.PATH}`, GLASS_BASE: pathToFileURL(join(dir, 'site')).href.replace(/\/$/, '') },
+      });
+      const out = r.stdout + r.stderr;
+      assert.equal(r.status, works ? 0 : 1, out);
+      assert.equal(readFileSync(join(home, 'calls'), 'utf8'), 'restart\n');
+      assert.match(out, works ? /Restarted the Glass service[\s\S]*up to date and running/ : /isn't running/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

@@ -326,7 +326,7 @@ pub fn permissions(status: Status) -> Result<()> {
             sp.stop("Capturing the X11 screen");
         } else {
             sp.stop("Screen capture hasn't started");
-            log::warning(format!("The service isn't capturing yet.{}", super::agent::LOG_HINT))?;
+            log::warning(format!("The service isn't capturing yet.{}", super::agent::log_hint()))?;
         }
     } else {
         note(

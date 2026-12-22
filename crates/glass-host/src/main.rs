@@ -262,6 +262,10 @@ enum Command {
         #[arg(long, hide = true)]
         everything: bool,
     },
+    /// Linux without systemd: runs the host in the background (the desktop starts it at login).
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    Supervise,
     /// Install the latest release (and restart the service onto it).
     Update,
     /// Make a one-time magic link that lets a device in without the token.
@@ -1417,6 +1421,8 @@ async fn async_main(args: Args) -> Result<()> {
         #[cfg(any(target_os = "macos", windows))]
         Some(Command::App { .. }) => unreachable!("handled before the runtime starts"),
         Some(Command::Support { .. }) => unreachable!("handled before the runtime starts"),
+        #[cfg(target_os = "linux")]
+        Some(Command::Supervise) => platform::supervise::run().await,
         Some(Command::Uninstall { everything }) => {
             // Published to the internet for agents: not any more.
             if grants::load().public
@@ -1476,7 +1482,7 @@ fn print_status() -> Result<()> {
         None => println!(
             "Glass isn't running.{}",
             if agent::is_installed() {
-                agent::LOG_HINT
+                agent::log_hint()
             } else {
                 " Run `glass setup`."
             }

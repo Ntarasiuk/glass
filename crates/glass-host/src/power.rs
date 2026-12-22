@@ -55,7 +55,11 @@ pub fn restart_computer() -> Result<()> {
         .args(["-e", "tell application \"loginwindow\" to «event aevtrrst»"])
         .status()?;
     #[cfg(target_os = "linux")]
-    let status = std::process::Command::new("systemctl").arg("reboot").status()?;
+    let status = {
+        let reboot = |command: &str| std::process::Command::new(command).arg("reboot").status();
+        // Without systemd, elogind's.
+        reboot("systemctl").ok().filter(|s| s.success()).map_or_else(|| reboot("loginctl"), Ok)?
+    };
     #[cfg(windows)]
     let status = std::process::Command::new("shutdown").args(["/r", "/t", "0"]).status()?;
     anyhow::ensure!(status.success(), "the system didn't accept the restart");
