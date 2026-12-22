@@ -79,6 +79,13 @@ pub async fn fetch_latest() -> Option<String> {
     json["version"].as_str().map(str::to_owned)
 }
 
+/// Runs install.sh once all of it is here. `curl … | sh` succeeds when curl fails (sh runs
+/// nothing), and the update would then look done.
+#[cfg_attr(windows, allow(dead_code))]
+fn fetch_and_run(base: &str) -> String {
+    format!("s=$(curl -fsSL --retry 3 --connect-timeout 15 {base}/install.sh) && printf '%s\\n' \"$s\" | sh")
+}
+
 /// The installer: install.sh through sh, or install.ps1 through PowerShell on Windows.
 fn installer() -> std::process::Command {
     #[cfg(windows)]
@@ -91,7 +98,7 @@ fn installer() -> std::process::Command {
     #[cfg(not(windows))]
     let mut cmd = {
         let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", &format!("curl -fsSL {}/install.sh | sh", base_url())]);
+        cmd.args(["-c", &fetch_and_run(&base_url())]);
         cmd
     };
     cmd.env("GLASS_BASE", base_url());
@@ -100,6 +107,11 @@ fn installer() -> std::process::Command {
 
 /// This process has an installer running. Two at once would write over each other.
 static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// An update this process started is under way (it ends when it fails, too).
+pub fn installing() -> bool {
+    INSTALLING.load(Ordering::SeqCst)
+}
 
 /// Held while an installer runs.
 struct Installing;
@@ -178,6 +190,23 @@ pub fn newer(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Installing, newer};
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installer_that_cant_be_fetched_is_a_failure() {
+        let run = |base: &str| std::process::Command::new("sh").args(["-c", &super::fetch_and_run(base)]).output().unwrap();
+        let dir = std::env::temp_dir().join(format!("glass-update-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = format!("file://{}", dir.display());
+        assert!(!run(&base).status.success(), "no install.sh there");
+        std::fs::write(dir.join("install.sh"), "printf 'a\\\\b %s' done\n").unwrap();
+        let ok = run(&base);
+        assert!(ok.status.success());
+        assert_eq!(String::from_utf8_lossy(&ok.stdout), "a\\b done", "the script arrives as it was written");
+        std::fs::write(dir.join("install.sh"), "exit 3\n").unwrap();
+        assert_eq!(run(&base).status.code(), Some(3));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn one_installer_at_a_time() {

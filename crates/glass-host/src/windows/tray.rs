@@ -4,7 +4,7 @@
 //! Runs on a thread of its own with a hidden window for the icon's messages.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Shell::{
@@ -45,8 +45,6 @@ const VIEWER_BASE: u32 = 1000;
 /// The hidden window, for posting a redraw from other threads.
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
-/// Set once a self-update has started; the restart ends this process.
-static UPDATING: AtomicBool = AtomicBool::new(false);
 
 /// Shows the icon for as long as the host runs.
 pub fn start(rt: tokio::runtime::Handle) {
@@ -273,7 +271,7 @@ fn show_menu(hwnd: HWND) {
         };
         add(0, &format!("Glass {}", crate::update::CURRENT), false, false);
         add(OPEN_APP, "Open Glass…", false, true);
-        if UPDATING.load(Ordering::Relaxed) {
+        if crate::update::installing() {
             add(0, "Updating…", false, false);
         } else if let Some(v) = &update {
             add(UPDATE, &format!("Update to {v}"), false, true);
@@ -320,10 +318,11 @@ fn show_menu(hwnd: HWND) {
 fn choose(id: u32, list: &[viewers::Viewer], link: Option<String>) {
     match id {
         OPEN_APP => crate::app::open_app(),
-        UPDATE => match crate::update::start_self_update() {
-            Ok(()) => UPDATING.store(true, Ordering::Relaxed),
-            Err(e) => tracing::warn!("update from the tray: {e:#}"),
-        },
+        UPDATE => {
+            if let Err(e) = crate::update::start_self_update() {
+                tracing::warn!("update from the tray: {e:#}");
+            }
+        }
         MESSAGE => {
             if let Some(rt) = RUNTIME.get() {
                 rt.spawn(async {

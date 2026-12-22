@@ -69,6 +69,35 @@ impl Gate {
     }
 }
 
+/// When pictures went to the encoder, for the frame-rate ceiling. Used on the capture queue.
+#[derive(Default)]
+struct Pace {
+    /// The last new picture. A refinement of a still one doesn't count: the change after it
+    /// (a typed character) would wait up to a whole frame interval for it.
+    changed_us: std::sync::atomic::AtomicU64,
+    /// The last one of either kind.
+    stamped_us: std::sync::atomic::AtomicU64,
+}
+
+impl Pace {
+    /// How long before `capture_us` the last new picture was.
+    fn since(&self, capture_us: u64) -> u64 {
+        capture_us.saturating_sub(self.changed_us.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Notes a picture going to the encoder; the time to give it. Times only go up: a change
+    /// captured just before a refinement was made, and sent just after it, is moved past it.
+    fn encoding(&self, us: u64, refresh: bool) -> u64 {
+        use std::sync::atomic::Ordering::Relaxed;
+        let at = us.max(self.stamped_us.load(Relaxed) + 1);
+        self.stamped_us.store(at, Relaxed);
+        if !refresh {
+            self.changed_us.store(at, Relaxed);
+        }
+        at
+    }
+}
+
 pub struct FrameState {
     encoder: Arc<Encoder>,
     gate: Arc<Gate>,
@@ -77,8 +106,7 @@ pub struct FrameState {
     last: std::sync::Mutex<LastFrame>,
     /// Frame-rate ceiling from the sharpness policy (fewer, sharper frames on a slow link).
     fps_cap: Arc<std::sync::atomic::AtomicU32>,
-    /// Capture time of the last frame actually encoded.
-    last_encoded_us: std::sync::atomic::AtomicU64,
+    pace: Pace,
     /// Bumped on every new image; a pending check that sees it unchanged knows the screen
     /// has gone still.
     generation: std::sync::atomic::AtomicU64,
@@ -116,9 +144,7 @@ impl FrameState {
         let Some(image) = self.last.lock().unwrap().0.clone() else {
             return;
         };
-        let now = now_us();
-        self.last_encoded_us
-            .store(now, std::sync::atomic::Ordering::Relaxed);
+        let now = self.pace.encoding(now_us(), refresh);
         if !refresh {
             self.changed_us.store(now, std::sync::atomic::Ordering::Relaxed);
         }
@@ -281,16 +307,17 @@ define_class!(
             // Over the frame-rate ceiling, or a viewer's link is full: keep the image, and
             // send it later if it's the last (a held one goes as soon as there's room).
             let fps = state.fps_cap.load(Relaxed);
-            let since = capture_us.saturating_sub(state.last_encoded_us.load(Relaxed));
+            let since = state.pace.since(capture_us);
             let too_soon = fps > 0 && since < 900_000 / fps as u64;
             let held = state.held();
             if (too_soon && !state.encoder.keyframe_pending()) || held {
                 state.unsent.store(true, Relaxed);
             } else {
                 state.unsent.store(false, Relaxed);
-                state.last_encoded_us.store(capture_us, Relaxed);
-                state.changed_us.store(capture_us, Relaxed);
-                state.encoder.encode(&image, pts, capture_us, false);
+                let at = state.pace.encoding(capture_us, false);
+                let pts = if at == capture_us { pts } else { unsafe { CMTime::new(at as i64, 1_000_000) } };
+                state.changed_us.store(at, Relaxed);
+                state.encoder.encode(&image, pts, at, false);
             }
             *state.last.lock().unwrap() = LastFrame(Some(image), capture_us);
             if held {
@@ -1040,7 +1067,7 @@ pub fn start(
         stream,
         last: std::sync::Mutex::new(LastFrame(None, 0)),
         fps_cap,
-        last_encoded_us: Default::default(),
+        pace: Pace::default(),
         generation: Default::default(),
         unsent: Default::default(),
         refreshes: Default::default(),
@@ -1108,7 +1135,19 @@ pub fn start(
 
 #[cfg(test)]
 mod tests {
-    use super::Gate;
+    use super::{Gate, Pace};
+
+    #[test]
+    fn a_refinement_doesnt_hold_back_the_next_change() {
+        let pace = Pace::default();
+        assert_eq!(pace.encoding(1_000_000, false), 1_000_000);
+        assert_eq!(pace.since(1_010_000), 10_000, "the ceiling still counts from the last change");
+        // Refined 200 ms later; a change captured 2 ms before that arrives just after.
+        assert_eq!(pace.encoding(1_200_000, true), 1_200_000);
+        assert_eq!(pace.since(1_198_000), 198_000);
+        assert_eq!(pace.encoding(1_198_000, false), 1_200_001, "times given to the encoder only go up");
+        assert_eq!(pace.encoding(1_230_000, false), 1_230_000);
+    }
 
     #[test]
     fn a_display_is_sized_in_pixels_not_points() {
