@@ -41,26 +41,26 @@ fn autostart_path() -> PathBuf {
 /// Whether systemd brings this desktop's graphical session up as a target; when it
 /// doesn't, a unit wanted by that target would never start.
 fn has_session_target() -> bool {
-    Command::new("systemctl")
-        .args(["--user", "is-active", "--quiet", "graphical-session.target"])
-        .status()
-        .is_ok_and(|s| s.success())
+    systemctl(&["is-active", "--quiet", "graphical-session.target"]).is_ok()
 }
 
 pub fn is_installed() -> bool {
     unit_path().exists()
 }
 
+/// Quiet: what it prints ("Created symlink…") would land on setup's spinner, so it's only
+/// in the error.
 fn systemctl(args: &[&str]) -> Result<()> {
-    let status = Command::new("systemctl")
+    let out = Command::new("systemctl")
         .arg("--user")
         .args(args)
-        .status()
+        .output()
         .context("systemctl")?;
     anyhow::ensure!(
-        status.success(),
-        "systemctl --user {} failed",
-        args.join(" ")
+        out.status.success(),
+        "systemctl --user {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr).trim()
     );
     Ok(())
 }
