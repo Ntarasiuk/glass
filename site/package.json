@@ -8,6 +8,7 @@
     "deploy": "GLASS_DEPLOY=1 node build.mjs && wrangler deploy"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "marked": "^16.0.0",
     "wrangler": "^4.0.0"
   }

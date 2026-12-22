@@ -37,6 +37,7 @@ jobs:
               - 'tests/unit/**'
               - 'tests/e2e/**'
               - 'site/src/**'
+              - 'site/*.mjs'
               - 'packaging/**'
               - 'scripts/winget.mjs'
               - 'Cargo.*'
@@ -61,7 +62,7 @@ jobs:
                    rustc --version; } | git hash-object --stdin )
           echo "key=$key" >> "$GITHUB_OUTPUT"
           # Linux also runs the browser tests, which remote access makes read the site's Worker.
-          linux_key=$( { echo "$key"; git rev-parse HEAD:tests/e2e HEAD:site/src; } | git hash-object --stdin )
+          linux_key=$( { echo "$key"; git rev-parse HEAD:tests/e2e HEAD:site/src HEAD:site/viewer.mjs HEAD:site/build.mjs; } | git hash-object --stdin )
           echo "linux-key=$linux_key" >> "$GITHUB_OUTPUT"
           # main builds anyway when its dependencies changed: that build saves the caches PRs start from.
           if [ "$GITHUB_REF" = refs/heads/main ] && ! git diff --quiet HEAD^ HEAD -- Cargo.lock '*Cargo.toml'; then
