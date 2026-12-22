@@ -1,5 +1,5 @@
 // What this browser last had on each computer: which display (or all of them), sharp
-// text, picture size and Claude's chat setup. Kept per machine, so an iPad that reads
+// text, picture size and the chats' setup. Kept per machine, so an iPad that reads
 // documents on the office Mac and plays games on the Linux box gets each one back as it
 // left it. Only this browser's storage, never sent anywhere.
 

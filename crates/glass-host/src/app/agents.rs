@@ -1,4 +1,4 @@
-//! AI agents: add Glass to Claude Code, Claude Desktop or Cursor in one click, steer an
+//! AI agents: add Glass to Claude Code, Claude Desktop, Codex or Cursor in one click, steer an
 //! agent at work (pause, stop), and answer its questions.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -240,7 +240,7 @@ impl GlassApp {
                 };
                 ui::icon_row(
                     match client {
-                        Client::ClaudeCode => I::SquareTerminal,
+                        Client::ClaudeCode | Client::Codex => I::SquareTerminal,
                         _ => I::Sparkles,
                     },
                     theme.primary,
@@ -248,6 +248,7 @@ impl GlassApp {
                     match client {
                         Client::ClaudeCode => "claude mcp add glass -- glass mcp",
                         Client::ClaudeDesktop => "Adds Glass to its MCP servers",
+                        Client::Codex => "codex mcp add glass -- glass mcp",
                         Client::Cursor => "Adds Glass to ~/.cursor/mcp.json",
                     },
                     control,
@@ -295,7 +296,7 @@ impl GlassApp {
                 }),
             );
 
-        ui::page("AI agents", "Let Claude or another agent use this computer while you watch, pause or stop it.", cx)
+        ui::page("AI agents", "Let Claude, Codex or another agent use this computer while you watch, pause or stop it.", cx)
             .when(!asks.is_empty(), |d| d.child(ui::section("Questions for you", asks, cx)))
             .child(ui::section("Connect an agent", clients, cx))
             .child(ui::section("Agents from anywhere", anywhere, cx))

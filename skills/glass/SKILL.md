@@ -137,7 +137,7 @@ Once Glass runs on a machine, you can see and use it through `glass mcp`, an MCP
 - Status and logs: `glass status`, plus `~/Library/Logs/Glass/` (macOS) or `~/.local/state/glass/` and `journalctl --user -u glass` (Linux). `client.log` holds errors reported by connected browsers.
 - Permissions asked again after an update: macOS ties them to the exact binary; repeat step 5 and relay the on-screen steps.
 - Black screen: `capturing` is false. Screen Recording (macOS) or the share approval (Linux Wayland) is missing; on X11 the service can't reach the display (re-run `glass setup` in the desktop session).
-- Claude Code from the viewer: if the machine has Claude Code installed and signed in, its owner can chat with it from the viewer's toolbar (it gets Glass's screen tools automatically). Nothing to set up.
+- Claude Code or Codex from the viewer: if the machine has either installed and signed in, its owner can chat with it from the viewer's toolbar (it gets Glass's screen tools automatically). Nothing to set up.
 - Mouse and keyboard ignored: `accessibility` is false.
 - Can't connect: both devices need Tailscale, and the URL must use the `.ts.net` name the certificate was issued for.
 - Full docs: https://glassdesk.dev/llms-full.txt

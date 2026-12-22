@@ -98,7 +98,8 @@ export class Host {
         ...(this.webDir ? ['--web-dir', this.webDir] : []),
       ],
       {
-        env: { ...process.env, GLASS_CONFIG_DIR: this.configDir, GLASS_TEST_OS: this.os, ...(this.latest && { GLASS_TEST_LATEST: this.latest }), ...this.env },
+        // No Codex unless a test brings one: the machine's own would be started for each host.
+        env: { ...process.env, GLASS_CODEX_PATH: '/nonexistent/codex', GLASS_CONFIG_DIR: this.configDir, GLASS_TEST_OS: this.os, ...(this.latest && { GLASS_TEST_LATEST: this.latest }), ...this.env },
         stdio: 'ignore',
       },
     );

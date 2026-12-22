@@ -8,19 +8,16 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-use super::{Model, Provider};
+use super::{GLASS_SERVER, Model, Out, Provider, clip_value, result_text};
 
 /// How long the sign-in check may take (its first start can be slow).
 const PROBE_TIMEOUT: Duration = Duration::from_secs(25);
-/// Longest string kept from a tool's input or result.
-const MAX_TEXT: usize = 4000;
 
 /// For tests: a stand-in for `claude`.
 const PATH_ENV: &str = "GLASS_CLAUDE_PATH";
@@ -43,69 +40,20 @@ fn candidates() -> Vec<PathBuf> {
     v
 }
 
-/// The login shell's PATH and where `claude` is on it. The service starts with a bare
-/// PATH; the person's terminal has theirs, and Claude's tools should see the same.
-pub(super) struct LoginEnv {
-    pub path: Option<String>,
-    pub claude: Option<PathBuf>,
-}
-
-pub(super) fn login_env() -> &'static LoginEnv {
-    static ENV: OnceLock<LoginEnv> = OnceLock::new();
-    ENV.get_or_init(|| {
-        let (mut path, mut claude) = (None, None);
-        #[cfg(unix)]
-        {
-            // Markers around what we want: profiles may print things of their own.
-            let script = r#"printf '\n<glass-path>%s</glass-path>\n' "$PATH"; printf '<glass-claude>%s</glass-claude>\n' "$(command -v claude)""#;
-            let out = std::process::Command::new(crate::terminal::shell_path())
-                .args(["-l", "-c", script])
-                .current_dir(crate::home())
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output();
-            if let Ok(out) = out {
-                let text = String::from_utf8_lossy(&out.stdout);
-                let between = |a: &str, b: &str| {
-                    let s = text.rfind(a)? + a.len();
-                    let e = text[s..].find(b)? + s;
-                    Some(text[s..e].trim().to_owned()).filter(|v| !v.is_empty())
-                };
-                path = between("<glass-path>", "</glass-path>");
-                claude = between("<glass-claude>", "</glass-claude>").map(PathBuf::from).filter(|p| p.is_absolute() && p.exists());
-            }
-        }
-        LoginEnv { path, claude }
-    })
-}
-
 /// The `claude` to run, if it's installed.
 pub(super) fn executable() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os(PATH_ENV) {
-        return Some(PathBuf::from(p)).filter(|p| p.is_file());
-    }
-    login_env().claude.clone().or_else(|| candidates().into_iter().find(|p| p.is_file()))
+    super::programs::find("claude", PATH_ENV, candidates())
 }
 
 /// A `claude` with the person's environment, in `cwd`, ready to talk stream-json.
 pub(super) fn command(exe: &Path, cwd: &Path, args: &[String]) -> Command {
-    let mut c = Command::new(exe);
+    let mut c = super::programs::command(exe, cwd);
     c.args(["--output-format", "stream-json", "--verbose", "--input-format", "stream-json"])
         .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
         // An IDE it finds would get its diffs; this one is driven from the viewer.
         .env("CLAUDE_CODE_AUTO_CONNECT_IDE", "0")
         .env("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1")
         .env_remove("CLAUDECODE");
-    if let Some(path) = &login_env().path {
-        c.env("PATH", path);
-    }
-    #[cfg(unix)]
-    c.process_group(0);
     c
 }
 
@@ -139,11 +87,6 @@ pub(super) fn chat_args(model: Option<&str>, mode: &str, resume: Option<&str>, g
     a
 }
 
-pub(super) const GLASS_SERVER: &str = "glass";
-
-/// `auto`: Claude's own review approves routine steps and asks about risky ones.
-pub(super) const MODES: &[&str] = &["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
-
 /// A change of permission mode in a running chat.
 pub(super) fn set_mode(id: &str, mode: &str) -> String {
     json!({"type": "control_request", "request_id": id, "request": {"subtype": "set_permission_mode", "mode": mode}}).to_string()
@@ -168,7 +111,7 @@ pub(super) fn limits(usage: &Value) -> Vec<super::Limit> {
         .filter_map(|(key, name)| {
             let w = usage["rate_limits"].get(*key)?;
             Some(super::Limit {
-                name,
+                name: (*name).into(),
                 used: w.get("utilization_precise").or(w.get("utilization"))?.as_f64()?,
                 resets: w.get("resets_at").and_then(Value::as_str).map(str::to_owned),
             })
@@ -212,50 +155,6 @@ pub(super) fn unsupported(request: &str) -> String {
         .to_string()
 }
 
-/// What one line from `claude` means for the chat.
-#[derive(Debug, PartialEq)]
-pub(super) enum Out {
-    /// Shown, and kept for whoever opens the chat later.
-    Event(Value),
-    /// Shown as it streams, not kept (the whole text follows).
-    Delta(String),
-    /// A permission question; `input` is what to allow it with.
-    Ask { request: String, event: Value, input: Value },
-    /// It took back a question.
-    Cancel(String),
-    /// Its session, model and folder.
-    Init { session: String, model: Option<String>, glass: Option<String> },
-    /// The turn is over.
-    Done(Value),
-    /// It asked for something we don't do.
-    Unsupported(String),
-    /// Its answer to `get_usage`.
-    Usage(Value),
-    /// It turned down a change of permissions or model (`glass-set…`): the request and why.
-    Refused(String, String),
-}
-
-fn clip(s: &str) -> String {
-    if s.len() <= MAX_TEXT {
-        return s.to_owned();
-    }
-    let mut end = MAX_TEXT;
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &s[..end])
-}
-
-/// A tool's input with long strings cut short (a Write's whole file, say).
-fn clip_value(v: &Value) -> Value {
-    match v {
-        Value::String(s) => Value::String(clip(s)),
-        Value::Array(a) => Value::Array(a.iter().map(clip_value).collect()),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), clip_value(v))).collect()),
-        v => v.clone(),
-    }
-}
-
 /// One line about a tool call: its command, file, pattern or address.
 pub(super) fn summary(name: &str, input: &Value) -> String {
     let s = |k: &str| input.get(k).and_then(Value::as_str);
@@ -282,25 +181,6 @@ pub(super) fn summary(name: &str, input: &Value) -> String {
     let line = line.unwrap_or_default();
     let line = line.lines().next().unwrap_or("").to_owned();
     if line.chars().count() > 200 { format!("{}…", line.chars().take(200).collect::<String>()) } else { line }
-}
-
-/// The text of a tool result (a string, or blocks of text and images).
-fn result_text(content: &Value) -> String {
-    match content {
-        Value::String(s) => clip(s),
-        Value::Array(blocks) => clip(
-            &blocks
-                .iter()
-                .filter_map(|b| match b.get("type").and_then(Value::as_str) {
-                    Some("text") => b.get("text").and_then(Value::as_str).map(str::to_owned),
-                    Some("image") => Some("[image]".into()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        ),
-        _ => String::new(),
-    }
 }
 
 /// Reads one line of `claude`'s output.
@@ -399,7 +279,7 @@ pub(super) fn parse(line: &str) -> Vec<Out> {
         "control_response" => {
             let r = &m["response"];
             match r["request_id"].as_str() {
-                Some(id) if id.starts_with("glass-usage") && r["subtype"] == "success" => vec![Out::Usage(r["response"].clone())],
+                Some(id) if id.starts_with("glass-usage") && r["subtype"] == "success" => vec![Out::Limits(limits(&r["response"]))],
                 Some(id) if id.starts_with("glass-set") && r["subtype"] == "error" => {
                     vec![Out::Refused(id.into(), r["error"].as_str().unwrap_or("Claude Code said no.").into())]
                 }
@@ -512,6 +392,7 @@ pub(super) fn read_initialize(p: &mut Provider, r: &Value) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::MAX_TEXT;
     use super::*;
 
     #[test]
@@ -579,10 +460,10 @@ mod tests {
         let usage = json!({"rate_limits": {"five_hour": null, "seven_day": {"utilization": 51, "utilization_precise": 51.5, "resets_at": "2026-12-09T12:59:59Z"}}});
         let l = limits(&usage);
         assert_eq!(l.len(), 1);
-        assert_eq!((l[0].name, l[0].used), ("Weekly", 51.5));
+        assert_eq!((l[0].name.as_str(), l[0].used), ("Weekly", 51.5));
         assert!(limits(&json!({"rate_limits_available": false})).is_empty());
         let answer = r#"{"type":"control_response","response":{"subtype":"success","request_id":"glass-usage-3","response":{"rate_limits":{}}}}"#;
-        assert!(matches!(&parse(answer)[..], [Out::Usage(_)]));
+        assert!(matches!(&parse(answer)[..], [Out::Limits(_)]));
         let no = r#"{"type":"control_response","response":{"subtype":"error","request_id":"glass-set-1","error":"Nope"}}"#;
         assert_eq!(parse(no), vec![Out::Refused("glass-set-1".into(), "Nope".into())]);
         let other = r#"{"type":"control_response","response":{"subtype":"success","request_id":"glass-init-1","response":{}}}"#;

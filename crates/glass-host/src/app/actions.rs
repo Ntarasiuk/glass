@@ -324,16 +324,18 @@ pub fn glass_path() -> PathBuf {
 pub enum Client {
     ClaudeCode,
     ClaudeDesktop,
+    Codex,
     Cursor,
 }
 
 impl Client {
-    pub const ALL: [Client; 3] = [Client::ClaudeCode, Client::ClaudeDesktop, Client::Cursor];
+    pub const ALL: [Client; 4] = [Client::ClaudeCode, Client::ClaudeDesktop, Client::Codex, Client::Cursor];
 
     pub fn name(self) -> &'static str {
         match self {
             Client::ClaudeCode => "Claude Code",
             Client::ClaudeDesktop => "Claude Desktop",
+            Client::Codex => "Codex",
             Client::Cursor => "Cursor",
         }
     }
@@ -341,7 +343,7 @@ impl Client {
     fn config(self) -> Option<PathBuf> {
         let home = crate::home();
         match self {
-            Client::ClaudeCode => None,
+            Client::ClaudeCode | Client::Codex => None,
             Client::ClaudeDesktop => Some(home.join("Library/Application Support/Claude/claude_desktop_config.json")),
             Client::Cursor => Some(home.join(".cursor/mcp.json")),
         }
@@ -351,6 +353,7 @@ impl Client {
     pub fn present(self) -> bool {
         match self {
             Client::ClaudeCode => claude_cli().is_some(),
+            Client::Codex => codex_cli().is_some(),
             Client::ClaudeDesktop => {
                 std::path::Path::new("/Applications/Claude.app").exists()
                     || self.config().is_some_and(|c| c.parent().is_some_and(|d| d.exists()))
@@ -377,6 +380,14 @@ impl Client {
                         .status()
                         .is_ok_and(|s| s.success())
             }
+            Client::Codex => codex_cli().is_some_and(|codex| {
+                std::process::Command::new(codex)
+                    .args(["mcp", "get", "glass"])
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .is_ok_and(|s| s.success())
+            }),
             _ => self
                 .config()
                 .and_then(|c| std::fs::read_to_string(c).ok())
@@ -398,6 +409,11 @@ impl Client {
                 let err = String::from_utf8_lossy(&out.stderr);
                 anyhow::ensure!(out.status.success() || err.contains("already exists"), "{}", err.trim());
             }
+            Client::Codex => {
+                let codex = codex_cli().context("Codex isn't installed")?;
+                let out = std::process::Command::new(codex).args(["mcp", "add", "glass", "--"]).arg(&glass).arg("mcp").output()?;
+                anyhow::ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim());
+            }
             _ => {
                 let path = self.config().expect("a config file");
                 let mut config: Value = std::fs::read_to_string(&path)
@@ -418,7 +434,11 @@ impl Client {
         Ok(format!(
             "Added to {}.{}",
             self.name(),
-            if self == Client::ClaudeCode { " New sessions can use this computer." } else { " Restart it to pick Glass up." }
+            match self {
+                Client::ClaudeCode => " New sessions can use this computer.",
+                Client::Codex => " New sessions can use this computer. Restart the ChatGPT app if it's open.",
+                _ => " Restart it to pick Glass up.",
+            }
         ))
     }
 }
@@ -434,6 +454,11 @@ fn claude_cli() -> Option<PathBuf> {
     ]
     .into_iter()
     .find(|p| p.exists())
+}
+
+/// `codex`, the command line's or the one inside the ChatGPT app: they share their settings.
+fn codex_cli() -> Option<PathBuf> {
+    crate::chats::codex::executable()
 }
 
 /// What to paste into any other MCP client.

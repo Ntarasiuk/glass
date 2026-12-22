@@ -31,7 +31,7 @@ export const HOST_PAGES = [
       ['Your iPad as a second display', 'The desktop extends onto it, Retina where the screen is, like Sidecar with nothing to install.'],
       ['A locked Mac, even with the lid closed', 'Type your password at the lock screen from the viewer. <code>glass config lid-awake on</code> keeps a closed MacBook awake while it’s plugged in.'],
       ['Apple Pencil and your microphone', 'Pressure and tilt reach the Mac as tablet input; your mic comes in as Glass Microphone (<code>glass mic install</code>).'],
-      ['Agents and Claude Code', '<code>glass mcp</code> lets an agent read app windows through Accessibility and press buttons without moving your pointer. With Claude Code signed in, chat with it from the viewer.'],
+      ['Agents, Claude Code and Codex', '<code>glass mcp</code> lets an agent read app windows through Accessibility and press buttons without moving your pointer. With Claude Code or Codex signed in, chat with it from the viewer.'],
       ['One window', 'Stream a single app’s window instead of the whole display.'],
       ['The Glass app', 'In Applications and the menu bar: who’s connected, links with QR codes, machines, history, agents and settings.'],
     ],
@@ -114,7 +114,7 @@ export const HOST_PAGES = [
       ['Sound and microphone', 'The default output through PipeWire, and your mic as a “Glass microphone” input.'],
       ['Clipboard and files', 'Text and images both ways (wl-clipboard, or xclip on X11), and file transfer in both directions.'],
       ['A closed laptop', '<code>glass config lid-awake on</code> keeps a laptop awake with its lid closed while plugged in, with no password.'],
-      ['Agents and Claude Code', '<code>glass mcp</code> gives an agent the screen, pointer and keyboard; with Claude Code signed in, chat with it from the viewer.'],
+      ['Agents, Claude Code and Codex', '<code>glass mcp</code> gives an agent the screen, pointer and keyboard; with Claude Code or Codex signed in, chat with it from the viewer.'],
       ['Sharp text', 'A lossless full-colour picture once the screen is still.'],
     ],
     notes: [

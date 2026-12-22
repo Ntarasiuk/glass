@@ -48,8 +48,8 @@ Features:
 - **Microphone and controllers.** Your microphone reaches the computer, so its apps hear you (on a Mac through Glass Microphone, a small audio driver Glass installs with one password prompt). Game controllers reach Linux hosts, and Windows hosts with the free ViGEmBus driver.
 - **Keyboards per machine.** ⌘↔Ctrl, PC-keyboard and ⌘/⌥ swaps are remembered for each computer; an optional shortcut bar puts Mac shortcuts one tap away.
 - **Power.** Wake a sleeping machine (Wake-on-LAN), restart Glass or the whole computer and reconnect.
-- **AI agents, supervised.** `glass mcp` lets Claude Code, Claude Desktop, Cursor or any MCP client use the computer (and your other computers running Glass) while you watch each step, pause or stop it, and approve anything risky, from the viewer, the Mac app or a notification; the viewer zooms to where it acts. On a Mac or a Windows PC it can also read an app's window as text (`snapshot`) and press buttons or fill in fields by reference (`press`, `set_value`), without moving your pointer.
-- **Claude Code in the viewer.** If the computer has Claude Code signed in, chat with it from the toolbar: it runs on that computer, on its own subscription, and can see and use the screen. See [Chat with Claude Code](#chat-with-claude-code).
+- **AI agents, supervised.** `glass mcp` lets Claude Code, Claude Desktop, Codex, Cursor or any MCP client use the computer (and your other computers running Glass) while you watch each step, pause or stop it, and approve anything risky, from the viewer, the Mac app or a notification; the viewer zooms to where it acts. On a Mac or a Windows PC it can also read an app's window as text (`snapshot`) and press buttons or fill in fields by reference (`press`, `set_value`), without moving your pointer.
+- **Claude Code and Codex in the viewer.** If the computer has Claude Code or Codex signed in, chat with it from the toolbar: it runs on that computer, on its own subscription (Codex on ChatGPT's), and can see and use the screen. See [Chat with Claude Code or Codex](#chat-with-claude-code-or-codex).
 - **The Glass app (macOS and Windows).** A native window for everything the command line does: setup, who's connected, links with QR codes, machines, history, AI agents, settings and teams. On a Mac in Applications, Spotlight and the menu bar (**Open Glass…**); on Windows in the Start menu and the tray icon.
 - **A console.** `https://<computer>/admin/`: who's connected, requests to allow, links with QR codes, devices, history, settings, access rules and an address book of your machines.
 - **For teams.** Single sign-on (any OpenID Connect provider), LDAP, SCIM provisioning, access rules per email, domain or group, and device posture checks.
@@ -93,7 +93,7 @@ Open **Glass** from Applications or Spotlight, or choose **Open Glass…** from 
 - **Links:** one-time links with limits, shown as a QR code, and the devices they let in, to revoke.
 - **Machines:** your computers on the same network, the ones opened before (reached over a VPN when you're away), on your glassdesk.dev account and on Tailscale, to open or wake; or any computer by its address.
 - **History:** every session and refused attempt.
-- **AI agents:** add Glass to Claude Code, Claude Desktop or Cursor in one click; pause or stop an agent; answer its questions.
+- **AI agents:** add Glass to Claude Code, Claude Desktop, Codex or Cursor in one click; pause or stop an agent; answer its questions.
 - **Settings:** who can connect (asking first, the tailnet, this network, from anywhere, the access token, your account), what the computer does while someone's connected, video and recording, AI agents, notifications, appearance, network, and Glass itself (updates, the service, logs, feedback, turning it off).
 - **Teams & SSO:** single sign-on, access rules, LDAP, SCIM and device posture.
 
@@ -125,6 +125,12 @@ Add it to Claude Code:
 claude mcp add -s user glass -- glass mcp      # this computer, and the others by name
 ```
 
+Or to Codex (its command line and the ChatGPT app share their MCP servers):
+
+```sh
+codex mcp add glass -- glass mcp
+```
+
 To make another computer the default instead of this one: `glass mcp --machine mac-mini`. Other computers need Glass 0.4.2 or newer, and accept an agent only from their owner's devices (signed into Tailscale as the same user).
 
 Then ask, for example: "on my Mac, export the frames from the open Figma file to the Desktop". Any MCP client works the same way (command `glass`, argument `mcp`).
@@ -145,21 +151,23 @@ Only the computer's owner can drive it: your own tailnet devices, or this comput
 
 ## Use Skydive and Codex from another device
 
-Skydive (OpenAI's computer use) and Codex run in the ChatGPT desktop app. Open that computer in Glass from a tablet, a phone or another computer and use them as you would sitting at it: nothing to add, no MCP server. [Step by step](https://glassdesk.dev/guides/skydive-codex-remote).
+Skydive (OpenAI's computer use) and Codex run in the ChatGPT desktop app. Open that computer in Glass from a tablet, a phone or another computer and use them as you would sitting at it: nothing to add, no MCP server. [Step by step](https://glassdesk.dev/guides/skydive-codex-remote). To talk to Codex without opening the app, [chat with it in the viewer](#chat-with-claude-code-or-codex).
 
 - They're apps on the computer, not agents working through Glass, so stop and approve them in the app. Glass's agent banner, **Pause** and **Stop** don't cover them.
 - **With the privacy screen on**, they can still click and type, while the computer's own keyboard and mouse stay blocked.
 
-## Chat with Claude Code
+## Chat with Claude Code or Codex
 
-If the computer you're viewing has [Claude Code](https://claude.com/claude-code) installed and signed in, the toolbar shows Claude's mark. Chats run there, headless, on that computer's own subscription, in a folder you choose; replies stream into the viewer.
+If the computer you're viewing has [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex) installed and signed in, the toolbar shows its mark. Chats run there, headless, on that computer's own subscription, in a folder you choose; replies stream into the viewer. With both, pick one above the message box for each new chat.
+
+Codex uses your ChatGPT plan (or an API key), as `codex login` or the ChatGPT app set it up. Glass runs the `codex` command, or on a Mac without it, the one inside the ChatGPT app.
 
 - **Owner only**, wherever the terminal is allowed (an organization that turns the terminal off turns this off too).
 - **Chats live on the computer**, not the viewer: they carry on when you disconnect, and every one of your devices sees them, their questions and their answers. Up to six run at once.
-- **Ready to use the screen.** Each chat comes with this Glass as its `glass` MCP server (standing in for any `glass` entry of your own), so Claude can see and use the computer without setup. The chat says if those tools didn't start.
-- **Permissions and model** can change mid-chat, including **Auto** (asks only about risky steps) and **Full access**, which also allows what's waiting. Claude asks before acting otherwise; answer from any device.
-- **See only what matters.** A status line says what Claude is doing or that it's waiting for you, and the tab title says "(Needs you)". Show every step, only failed ones, or just the replies.
-- **Settings** (provider, defaults for new chats) and **usage** (the 5-hour and weekly limits, with a warning near 90%) are on the chats' Settings page. A notification comes when a turn that took 30 seconds or more finishes.
+- **Ready to use the screen.** Each chat comes with this Glass as its `glass` MCP server (standing in for any `glass` entry of your own), so the agent can see and use the computer without setup. The chat says if those tools didn't start.
+- **Permissions and model** can change mid-chat, including **Auto** and **Full access**, which also allows what's waiting. The agent asks before acting otherwise; answer from any device. In **Auto**, Claude asks only about risky steps, and Codex reviews them itself. Codex takes up a change with your next message, and also has **Work in folder** (asks only for what's beyond the chat's folder) and **Read only**.
+- **See only what matters.** A status line says what the agent is doing or that it's waiting for you, and the tab title says "(Needs you)". Show every step, only failed ones, or just the replies.
+- **Settings** (accounts, and each agent's defaults for new chats) and **usage** (the 5-hour and weekly limits, with a warning near 90%) are on the chats' Settings page. A notification comes when a turn that took 30 seconds or more finishes.
 
 ## Agents from anywhere
 
@@ -199,12 +207,18 @@ For providers: authorization server metadata at `/.well-known/oauth-authorizatio
 
 ## Set up with an AI agent
 
-Glass ships an agent skill: https://glassdesk.dev/skill.md. With it, an agent like Claude Code can set Glass up on any Mac or Linux machine in your Tailscale tailnet over SSH. It finds the machine, installs Glass, runs the unattended setup, tells you exactly which permission switches to click on that machine's screen, waits until everything works, and verifies the connection.
+Glass ships an agent skill: https://glassdesk.dev/skill.md. With it, an agent like Claude Code or Codex can set Glass up on any Mac or Linux machine in your Tailscale tailnet over SSH. It finds the machine, installs Glass, runs the unattended setup, tells you exactly which permission switches to click on that machine's screen, waits until everything works, and verifies the connection.
 
 Install it for Claude Code:
 
 ```sh
 mkdir -p ~/.claude/skills/glass && curl -fsSL https://glassdesk.dev/skill.md -o ~/.claude/skills/glass/SKILL.md
+```
+
+Or for Codex:
+
+```sh
+mkdir -p ~/.agents/skills/glass && curl -fsSL https://glassdesk.dev/skill.md -o ~/.agents/skills/glass/SKILL.md
 ```
 
 Then ask, for example: "set up Glass on my Mac mini". The target needs SSH: Tailscale SSH (`sudo tailscale set --ssh`) or Remote Login on macOS.

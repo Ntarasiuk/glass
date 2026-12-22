@@ -1,9 +1,11 @@
 //! Chats with coding agents on this computer, from the viewer (owner only): the person's
-//! own Claude Code, signed in with their own account, run headless here. A chat belongs to
-//! the computer, not to the viewer that started it: it goes on working when that viewer
+//! own Claude Code or Codex, signed in with their own account, run headless here. A chat
+//! belongs to the computer, not to the viewer that started it: it goes on working when that viewer
 //! leaves, and every owner's viewer sees it, its questions and its answers.
 
 mod claude;
+pub(crate) mod codex;
+mod programs;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -31,6 +33,108 @@ const PROVIDERS_FRESH: Duration = Duration::from_secs(300);
 const NOTIFY_AFTER: Duration = Duration::from_secs(30);
 /// What's kept of an agent's stderr, for when it stops unexpectedly.
 const STDERR_TAIL: usize = 2000;
+/// Longest string kept from a tool's input or result.
+const MAX_TEXT: usize = 4000;
+/// The name Glass's own tools (`glass mcp`) have in a chat.
+const GLASS_SERVER: &str = "glass";
+/// What an agent may do without asking. `auto`: its own review approves routine steps.
+const MODES: &[&str] = &["default", "auto", "acceptEdits", "plan", "bypassPermissions"];
+
+/// The agents Glass can chat with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Agent {
+    Claude,
+    Codex,
+}
+
+impl Agent {
+    fn parse(id: &str) -> Option<Self> {
+        [Agent::Claude, Agent::Codex].into_iter().find(|a| a.id() == id)
+    }
+    fn id(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude",
+            Agent::Codex => "Codex",
+        }
+    }
+    fn program(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code",
+            Agent::Codex => "Codex",
+        }
+    }
+}
+
+/// What a line from an agent means for its chat.
+#[derive(Debug, PartialEq)]
+enum Out {
+    /// Shown, and kept for whoever opens the chat later.
+    Event(Value),
+    /// Shown as it streams, not kept (the whole text follows).
+    Delta(String),
+    /// A permission question; `input` is what's needed to answer it.
+    Ask { request: String, event: Value, input: Value },
+    /// It took back a question.
+    Cancel(String),
+    /// Its session, model, and whether Glass's tools started.
+    Init { session: String, model: Option<String>, glass: Option<String> },
+    /// It's working (again) without having been told to just now.
+    Busy,
+    /// The turn is over.
+    Done(Value),
+    /// It asked for something we don't do.
+    Unsupported(String),
+    /// How much of the subscription's limits is used.
+    Limits(Vec<Limit>),
+    /// It turned down a change of permissions or model (`glass-set…`): the request and why.
+    Refused(String, String),
+}
+
+fn clip(s: &str) -> String {
+    if s.len() <= MAX_TEXT {
+        return s.to_owned();
+    }
+    let mut end = MAX_TEXT;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+/// A tool's input with long strings cut short (a Write's whole file, say).
+fn clip_value(v: &Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(clip(s)),
+        Value::Array(a) => Value::Array(a.iter().map(clip_value).collect()),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), clip_value(v))).collect()),
+        v => v.clone(),
+    }
+}
+
+/// The text of a tool result (a string, or blocks of text and images).
+fn result_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => clip(s),
+        Value::Array(blocks) => clip(
+            &blocks
+                .iter()
+                .filter_map(|b| match b.get("type").and_then(Value::as_str) {
+                    Some("text") => b.get("text").and_then(Value::as_str).map(str::to_owned),
+                    Some("image") => Some("[image]".into()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        _ => String::new(),
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -95,7 +199,7 @@ pub enum ServerChat {
     /// Too much went by for this viewer to keep up: ask for what it has open again.
     Resync,
     /// How much of the subscription's limits is used, after a turn.
-    Limits { limits: Vec<Limit> },
+    Limits { provider: &'static str, limits: Vec<Limit> },
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -108,7 +212,7 @@ pub struct Provider {
     pub signed_in: bool,
     /// The account's email.
     pub account: Option<String>,
-    /// Its subscription, e.g. "Claude Max".
+    /// Its subscription, e.g. "Claude Max" or "ChatGPT Plus".
     pub plan: Option<String>,
     /// What's wrong, said for the person.
     pub error: Option<String>,
@@ -117,9 +221,9 @@ pub struct Provider {
     pub limits: Vec<Limit>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Limit {
-    pub name: &'static str,
+    pub name: String,
     /// Percent.
     pub used: f64,
     pub resets: Option<String>,
@@ -151,16 +255,69 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+/// How to talk to a running agent. Claude Code's protocol needs nothing remembered.
+enum Talk {
+    Claude,
+    Codex(Box<codex::Session>),
+}
+
 /// A running agent: lines to write to it, and the process (ended when dropped).
 struct Proc {
+    talk: Talk,
     stdin: mpsc::UnboundedSender<String>,
     /// Which run this is, so the end of an old one doesn't touch a new one.
     run: u64,
     _child: Arc<tokio::sync::Mutex<tokio::process::Child>>,
 }
 
+impl Proc {
+    /// Whether it's still there to be written to.
+    fn write(&self, lines: impl IntoIterator<Item = String>) -> bool {
+        lines.into_iter().all(|l| self.stdin.send(l).is_ok())
+    }
+
+    /// Does something with a Codex session, then writes what that led to.
+    fn codex<T>(&mut self, f: impl FnOnce(&mut codex::Session) -> T) -> Option<T> {
+        let Talk::Codex(s) = &mut self.talk else { return None };
+        let t = f(s);
+        let lines = s.take_lines();
+        self.write(lines);
+        Some(t)
+    }
+
+    fn say(&mut self, text: &str) -> Result<()> {
+        let sent = match &mut self.talk {
+            Talk::Claude => self.write([claude::user_message(text)]),
+            Talk::Codex(s) => {
+                s.say(text);
+                let lines = s.take_lines();
+                self.write(lines) && !self.stdin.is_closed()
+            }
+        };
+        if sent { Ok(()) } else { bail!("The agent stopped.") }
+    }
+
+    fn interrupt(&mut self) {
+        if self.codex(|s| s.interrupt()).is_none() {
+            self.write([claude::interrupt(&format!("glass-interrupt-{}", now_ms()))]);
+        }
+    }
+
+    /// Answers a question; `input` is what came with its `Ask`.
+    fn answer(&mut self, request: &str, input: &Value, allow: bool, answers: Option<&Value>, note: Option<&str>) {
+        if self.codex(|s| s.answer(input, allow, answers, note)).is_none() {
+            self.write([claude::permission(request, input, allow, answers.cloned(), note)]);
+        }
+    }
+
+    fn read(&mut self, line: &str) -> Vec<Out> {
+        self.codex(|s| s.read(line)).unwrap_or_else(|| claude::parse(line))
+    }
+}
+
 struct Chat {
     id: u64,
+    agent: Agent,
     title: String,
     cwd: PathBuf,
     model: Option<String>,
@@ -184,7 +341,7 @@ impl Chat {
     fn summary(&self) -> Summary {
         Summary {
             id: self.id,
-            provider: "claude",
+            provider: self.agent.id(),
             title: self.title.clone(),
             cwd: short_path(&self.cwd),
             model: self.model.clone(),
@@ -201,6 +358,10 @@ impl Chat {
             updated: self.updated,
         }
     }
+}
+
+fn short_str(p: &str) -> String {
+    short_path(std::path::Path::new(p))
 }
 
 fn short_path(p: &std::path::Path) -> String {
@@ -283,10 +444,10 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
         ClientChat::Providers { refresh } => reply(ServerChat::Providers { providers: providers(refresh).await }),
         ClientChat::List => reply(list()),
         ClientChat::Start { provider, cwd, model, mode, text, req } => {
-            if provider != "claude" {
+            let Some(agent) = Agent::parse(&provider) else {
                 bail!("Glass doesn't know the agent \"{provider}\".");
-            }
-            let id = start(&cwd, model, mode, &text)?;
+            };
+            let id = start(agent, &cwd, model, mode, &text)?;
             reply(ServerChat::Started { id, req });
             broadcast(list());
         }
@@ -295,10 +456,10 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
             broadcast(list());
         }
         ClientChat::Interrupt { id } => {
-            let chats = CHATS.chats.lock().unwrap();
-            let chat = chats.get(&id).context("That chat is gone.")?;
-            if let Some(p) = &chat.proc {
-                let _ = p.stdin.send(claude::interrupt(&format!("glass-interrupt-{}", now_ms())));
+            let mut chats = CHATS.chats.lock().unwrap();
+            let chat = chats.get_mut(&id).context("That chat is gone.")?;
+            if let Some(p) = &mut chat.proc {
+                p.interrupt();
             }
         }
         ClientChat::Answer { id, request, allow, answers, note } => {
@@ -306,8 +467,8 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
             let chat = chats.get_mut(&id).context("That chat is gone.")?;
             // Answered already, here or on another device.
             let Some(input) = chat.asks.remove(&request) else { return Ok(()) };
-            if let Some(p) = &chat.proc {
-                let _ = p.stdin.send(claude::permission(&request, &input, allow, answers.clone(), note.as_deref()));
+            if let Some(p) = &mut chat.proc {
+                p.answer(&request, &input, allow, answers.as_ref(), note.as_deref());
             }
             emit(chat, json!({"kind": "answered", "request": request, "allow": allow, "answers": answers}));
             drop(chats);
@@ -322,33 +483,39 @@ pub async fn handle(msg: ClientChat, out: &mpsc::UnboundedSender<ServerMsg>) -> 
             let mut chats = CHATS.chats.lock().unwrap();
             let chat = chats.get_mut(&id).context("That chat is gone.")?;
             let tag = format!("glass-set-{}", now_ms());
-            if let Some(mode) = mode.filter(|m| claude::MODES.contains(&m.as_str()) && *m != chat.mode) {
-                if let Some(p) = &chat.proc {
-                    let _ = p.stdin.send(claude::set_mode(&tag, &mode));
+            // Claude changes at once; Codex with its next turn.
+            let next = chat.agent == Agent::Codex && chat.working;
+            if let Some(mode) = mode.filter(|m| MODES.contains(&m.as_str()) && *m != chat.mode) {
+                if let Some(p) = &mut chat.proc
+                    && p.codex(|s| s.configure(Some(&mode), None)).is_none()
+                {
+                    p.write([claude::set_mode(&tag, &mode)]);
                     chat.undo.insert(tag.clone(), (Some(chat.mode.clone()), None));
                 }
                 chat.mode = mode.clone();
-                emit(chat, json!({"kind": "config", "mode": mode}));
+                emit(chat, json!({"kind": "config", "mode": mode, "next": next}));
                 // Full access means no more permission asks, including the ones already waiting
                 // (its questions to you still wait).
                 if mode == "bypassPermissions" {
                     let waiting: Vec<_> = chat.asks.iter().filter(|(_, i)| i.get("questions").is_none()).map(|(r, _)| r.clone()).collect();
                     for request in waiting {
                         let Some(input) = chat.asks.remove(&request) else { continue };
-                        if let Some(p) = &chat.proc {
-                            let _ = p.stdin.send(claude::permission(&request, &input, true, None, None));
+                        if let Some(p) = &mut chat.proc {
+                            p.answer(&request, &input, true, None, None);
                         }
                         emit(chat, json!({"kind": "answered", "request": request, "allow": true}));
                     }
                 }
             }
             if let Some(model) = model.filter(|m| !m.is_empty() && Some(m) != chat.model.as_ref()) {
-                if let Some(p) = &chat.proc {
-                    let _ = p.stdin.send(claude::set_model(&format!("{tag}-model"), &model));
+                if let Some(p) = &mut chat.proc
+                    && p.codex(|s| s.configure(None, Some(&model))).is_none()
+                {
+                    p.write([claude::set_model(&format!("{tag}-model"), &model)]);
                     chat.undo.insert(format!("{tag}-model"), (None, Some(chat.model.clone())));
                 }
                 chat.model = Some(model.clone()).filter(|m| m != "default");
-                emit(chat, json!({"kind": "config", "model": model}));
+                emit(chat, json!({"kind": "config", "model": model, "next": next}));
             }
             drop(chats);
             broadcast(list());
@@ -371,7 +538,8 @@ async fn providers(refresh: bool) -> Vec<Provider> {
     {
         return p.clone();
     }
-    let p = vec![claude::probe().await];
+    let (claude, codex) = tokio::join!(claude::probe(), codex::probe());
+    let p = vec![claude, codex];
     *cache = Some((Instant::now(), p.clone()));
     p
 }
@@ -391,9 +559,9 @@ fn resolve_cwd(cwd: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn start(cwd: &str, model: Option<String>, mode: Option<String>, text: &str) -> Result<u64> {
+fn start(agent: Agent, cwd: &str, model: Option<String>, mode: Option<String>, text: &str) -> Result<u64> {
     let cwd = resolve_cwd(cwd)?;
-    let mode = mode.filter(|m| claude::MODES.contains(&m.as_str())).unwrap_or_else(|| "default".into());
+    let mode = mode.filter(|m| MODES.contains(&m.as_str())).unwrap_or_else(|| "default".into());
     let text = text.trim();
     if text.is_empty() {
         bail!("Say what you'd like it to do.");
@@ -405,6 +573,7 @@ fn start(cwd: &str, model: Option<String>, mode: Option<String>, text: &str) -> 
     }
     let chat = Chat {
         id,
+        agent,
         title,
         cwd,
         model: model.filter(|m| !m.is_empty() && m != "default"),
@@ -453,8 +622,7 @@ fn send(id: u64, text: &str) -> Result<()> {
         }
         chat.proc = Some(spawn(chat)?);
     }
-    let proc = chat.proc.as_ref().unwrap();
-    proc.stdin.send(claude::user_message(text)).ok().context("The agent stopped.")?;
+    chat.proc.as_mut().unwrap().say(text)?;
     if !chat.working {
         chat.turn = Some(Instant::now());
     }
@@ -463,22 +631,40 @@ fn send(id: u64, text: &str) -> Result<()> {
     Ok(())
 }
 
-const GLASS_OFF: &str = "Glass’s tools didn’t start, so Claude can’t see or use this computer’s screen in this chat.";
-
 fn spawn(chat: &mut Chat) -> Result<Proc> {
-    let exe = claude::executable().context("Claude Code isn't installed on this computer.")?;
     let glass = std::env::current_exe().ok();
-    let args = claude::chat_args(chat.model.as_deref(), &chat.mode, chat.session.as_deref(), glass.as_deref());
-    let mut child = claude::command(&exe, &chat.cwd, &args).spawn().with_context(|| format!("Couldn't start {}", exe.display()))?;
+    let (model, session) = (chat.model.as_deref(), chat.session.as_deref());
+    let exe = match chat.agent {
+        Agent::Claude => claude::executable(),
+        Agent::Codex => codex::executable(),
+    }
+    .with_context(|| format!("{} isn't installed on this computer.", chat.agent.program()))?;
+    let (mut command, mut talk) = match chat.agent {
+        Agent::Claude => {
+            let args = claude::chat_args(model, &chat.mode, session, glass.as_deref());
+            (claude::command(&exe, &chat.cwd, &args), Talk::Claude)
+        }
+        Agent::Codex => {
+            let session = codex::Session::new(&chat.cwd, &chat.mode, model, session, glass);
+            (codex::command(&exe, &chat.cwd), Talk::Codex(Box::new(session)))
+        }
+    };
+    let mut child = command.spawn().with_context(|| format!("Couldn't start {}", exe.display()))?;
     let run = CHATS.next_run.fetch_add(1, Ordering::Relaxed);
-    tracing::info!("chats: chat {} started claude in {} (run {run})", chat.id, chat.cwd.display());
+    tracing::info!("chats: chat {} started {} in {} (run {run})", chat.id, chat.agent.id(), chat.cwd.display());
     let mut stdin = child.stdin.take().context("no stdin")?;
     let stdout = child.stdout.take().context("no stdout")?;
     let mut stderr = child.stderr.take().context("no stderr")?;
     let child = Arc::new(tokio::sync::Mutex::new(child));
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    // Asks for its account and models first, as the Agent SDK does.
-    let _ = tx.send(claude::initialize(&format!("glass-init-{run}")));
+    let hello = match &mut talk {
+        // Asks for its account and models first, as the Agent SDK does.
+        Talk::Claude => vec![claude::initialize(&format!("glass-init-{run}"))],
+        Talk::Codex(s) => s.take_lines(),
+    };
+    for line in hello {
+        let _ = tx.send(line);
+    }
     tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
             if stdin.write_all(format!("{line}\n").as_bytes()).await.is_err() {
@@ -519,84 +705,96 @@ fn spawn(chat: &mut Chat) -> Result<Proc> {
         tokio::time::sleep(Duration::from_millis(100)).await;
         on_exit(id, run, code, &tail.lock().unwrap());
     });
-    Ok(Proc { stdin: tx, run, _child: child })
+    Ok(Proc { talk, stdin: tx, run, _child: child })
 }
 
 fn on_line(id: u64, run: u64, line: &str) {
-    let outs = claude::parse(line);
-    if outs.is_empty() {
-        return;
-    }
     let mut chats = CHATS.chats.lock().unwrap();
     let Some(chat) = chats.get_mut(&id).filter(|c| c.proc.as_ref().is_some_and(|p| p.run == run)) else {
         return;
     };
+    let agent = chat.agent;
+    let outs = chat.proc.as_mut().map(|p| p.read(line)).unwrap_or_default();
     let mut changed = false;
     for out in outs {
         match out {
-            claude::Out::Event(e) => emit(chat, e),
-            claude::Out::Delta(text) => broadcast(ServerChat::Event { id, event: json!({"kind": "delta", "text": text}) }),
-            claude::Out::Ask { request, event, input } => {
+            Out::Event(e) => emit(chat, e),
+            Out::Delta(text) => broadcast(ServerChat::Event { id, event: json!({"kind": "delta", "text": text}) }),
+            // Chosen while it works, full access only reaches Codex with its next turn: until
+            // then, yes to what it asks (its questions to you still wait).
+            Out::Ask { request, input, .. }
+                if agent == Agent::Codex && chat.mode == "bypassPermissions" && input.get("questions").is_none() =>
+            {
+                if let Some(p) = &mut chat.proc {
+                    p.answer(&request, &input, true, None, None);
+                }
+            }
+            Out::Ask { request, event, input } => {
                 chat.asks.insert(request, input);
                 emit(chat, event);
                 changed = true;
-                crate::push::activity("Claude is asking", &chat.title, &format!("chat-ask-{id}"));
+                crate::push::activity(&format!("{} is asking", agent.name()), &chat.title, &format!("chat-ask-{id}"));
             }
-            claude::Out::Cancel(request) => {
+            Out::Cancel(request) => {
                 if chat.asks.remove(&request).is_some() {
                     emit(chat, json!({"kind": "answered", "request": request, "cancelled": true}));
                     changed = true;
                 }
             }
-            claude::Out::Init { session, model, glass } => {
+            Out::Init { session, model, glass } => {
                 let first = chat.session.is_none();
                 chat.session = Some(session).filter(|s| !s.is_empty());
-                // Whether Claude got Glass's tools to see and use the screen.
+                // Whether it got Glass's tools to see and use the screen.
                 let tools = match glass.as_deref() {
                     Some("connected" | "pending") => "on",
                     _ => "off",
                 };
                 if first {
-                    emit(chat, json!({"kind": "init", "model": model, "cwd": short_path(&chat.cwd), "mode": chat.mode, "glass": tools}));
+                    emit(chat, json!({"kind": "init", "model": model, "cwd": short_path(&chat.cwd), "mode": chat.mode, "glass": tools, "provider": agent.id()}));
                 } else if tools == "off" {
-                    emit(chat, json!({"kind": "error", "text": GLASS_OFF}));
+                    emit(chat, json!({"kind": "error", "text": glass_off(agent)}));
                 }
                 if chat.model.is_none() {
                     chat.model = model;
                     changed = true;
                 }
             }
-            claude::Out::Done(e) => {
+            Out::Busy => {
+                chat.working = true;
+                chat.turn.get_or_insert_with(Instant::now);
+                changed = true;
+            }
+            Out::Done(e) => {
                 chat.working = false;
                 // A question it was waiting on no longer is.
                 chat.asks.clear();
                 chat.undo.clear();
                 // A long turn's end is worth a notification (a short one, you saw).
                 if chat.turn.take().is_some_and(|t| t.elapsed() >= NOTIFY_AFTER) {
-                    let title = if e["ok"] == true { "Claude finished" } else { "Claude stopped" };
-                    crate::push::activity(title, &chat.title, &format!("chat-done-{id}"));
+                    let title = format!("{} {}", agent.name(), if e["ok"] == true { "finished" } else { "stopped" });
+                    crate::push::activity(&title, &chat.title, &format!("chat-done-{id}"));
                 }
-                if let Some(p) = &chat.proc {
-                    let _ = p.stdin.send(claude::get_usage(&format!("glass-usage-{}", now_ms())));
+                // Codex's session asks by itself.
+                if let Some(p) = chat.proc.as_ref().filter(|p| matches!(p.talk, Talk::Claude)) {
+                    p.write([claude::get_usage(&format!("glass-usage-{}", now_ms()))]);
                 }
                 emit(chat, e);
                 changed = true;
             }
-            claude::Out::Usage(u) => {
-                let limits = claude::limits(&u);
+            Out::Limits(limits) => {
                 if !limits.is_empty() {
                     let cache = CHATS.providers.try_lock().ok();
                     if let Some(mut cache) = cache
                         && let Some((_, ps)) = cache.as_mut()
                     {
-                        for p in ps.iter_mut().filter(|p| p.id == "claude") {
+                        for p in ps.iter_mut().filter(|p| p.id == agent.id()) {
                             p.limits = limits.clone();
                         }
                     }
-                    broadcast(ServerChat::Limits { limits });
+                    broadcast(ServerChat::Limits { provider: agent.id(), limits });
                 }
             }
-            claude::Out::Refused(request, why) => {
+            Out::Refused(request, why) => {
                 let (mode, model) = chat.undo.remove(&request).unwrap_or_default();
                 if let Some(mode) = mode {
                     chat.mode = mode;
@@ -609,9 +807,9 @@ fn on_line(id: u64, run: u64, line: &str) {
                 emit(chat, json!({"kind": "error", "text": format!("Couldn’t change it: {why}")}));
                 changed = true;
             }
-            claude::Out::Unsupported(request) => {
+            Out::Unsupported(request) => {
                 if let Some(p) = &chat.proc {
-                    let _ = p.stdin.send(claude::unsupported(&request));
+                    p.write([claude::unsupported(&request)]);
                 }
             }
         }
@@ -622,21 +820,40 @@ fn on_line(id: u64, run: u64, line: &str) {
     }
 }
 
+fn glass_off(agent: Agent) -> String {
+    format!("Glass’s tools didn’t start, so {} can’t see or use this computer’s screen in this chat.", agent.name())
+}
+
+/// `s` without the colours a program put in it for a terminal.
+fn plain(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+        } else if chars.next() == Some('[') {
+            chars.by_ref().find(|c| c.is_ascii_alphabetic());
+        }
+    }
+    out
+}
+
 fn on_exit(id: u64, run: u64, code: Option<i32>, stderr: &str) {
     let mut chats = CHATS.chats.lock().unwrap();
     let Some(chat) = chats.get_mut(&id).filter(|c| c.proc.as_ref().is_some_and(|p| p.run == run)) else {
         return;
     };
-    tracing::info!("chats: chat {id}'s claude exited ({code:?})");
+    tracing::info!("chats: chat {id}'s {} exited ({code:?})", chat.agent.id());
     chat.proc = None;
     chat.asks.clear();
     let was_working = std::mem::replace(&mut chat.working, false);
-    let detail = stderr.trim();
+    let detail = plain(stderr);
+    let (detail, program) = (detail.trim(), chat.agent.program());
     if was_working || code.is_some_and(|c| c != 0) {
         let text = if detail.is_empty() {
-            format!("Claude Code stopped{}.", code.map(|c| format!(" (exit code {c})")).unwrap_or_default())
+            format!("{program} stopped{}.", code.map(|c| format!(" (exit code {c})")).unwrap_or_default())
         } else {
-            format!("Claude Code stopped: {detail}")
+            format!("{program} stopped: {detail}")
         };
         emit(chat, json!({"kind": "error", "text": text}));
     }
@@ -656,6 +873,11 @@ mod tests {
         assert!(matches!(m, ClientChat::Answer { allow: true, .. }));
         let s = serde_json::to_string(&ServerMsg::Chats(ServerChat::Started { id: 2, req: None })).unwrap();
         assert_eq!(s, r#"{"t":"chats","op":"started","id":2,"req":null}"#);
+    }
+
+    #[test]
+    fn colours_go() {
+        assert_eq!(plain("\x1b[31mERROR\x1b[0m no"), "ERROR no");
     }
 
     #[test]
