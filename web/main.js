@@ -2210,6 +2210,13 @@ function syncFullscreenButton() {
   fullscreenButton?.toggleAttribute('data-pressed', Boolean(document.fullscreenElement));
 }
 
+/** Whether what's shown is taller than wide: a portrait display, or one fitted to this device. */
+function portraitPicture() {
+  if (streamIds.length !== 1) return false;
+  const [w, h] = (videoSizes[0] ?? '').split('×').map(Number);
+  return h > w;
+}
+
 async function leaveFullscreen() {
   if (!document.fullscreenElement) return;
   leavingOnPurpose = true;
@@ -2230,7 +2237,7 @@ async function enterFullscreen({ persistCapture = false, restored = false } = {}
     try {
       await document.documentElement.requestFullscreen();
     } catch (e) {
-      log('info', 'keyboard capture not granted', { error: String(e?.message ?? e) });
+      log('info', 'fullscreen not granted', { error: String(e?.message ?? e) });
     }
     if (!fullscreenWanted) {
       if (document.fullscreenElement) {
@@ -2265,7 +2272,7 @@ async function enterFullscreen({ persistCapture = false, restored = false } = {}
       storage((s) => s.setItem(CAPTURE_KEY, '1'));
     }
     if (ok && restored) log('info', 'keyboard capture restored on tap');
-    if (canLockLandscape && document.fullscreenElement) {
+    if (canLockLandscape && document.fullscreenElement && !portraitPicture()) {
       try {
         await screen.orientation.lock('landscape');
         if (!fullscreenWanted || !document.fullscreenElement) {

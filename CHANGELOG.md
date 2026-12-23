@@ -34,6 +34,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **Long sessions no longer use more and more memory.** The viewer kept a little of every packet for as long as it was connected.
 - **Your microphone works when this device's speakers don't.** Chrome stopped it after a second if the sound output was stuck.
 - **Lighter on phones and tablets.** The drawing layer is only over the picture while someone draws.
+- **Fullscreen on Android turns the picture to landscape**, even with the phone's rotation locked, and back when you leave it. A picture that's taller than wide stays as it is. It's in the Home Screen app too. Thanks to faga295.
 
 ### Setup and updates
 

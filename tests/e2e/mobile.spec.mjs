@@ -483,6 +483,32 @@ it('Android goes landscape only through fullscreen and orientation lock', async 
   await expect(page.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
 });
 
+it('a picture taller than wide goes fullscreen as it is', async ({ browser }) => {
+  const tall = await new Host({ env: { GLASS_TEST_SIZE: '360x640' } }).start();
+  try {
+    const page = await (await browser.newContext(androidPhone)).newPage();
+    await page.addInitScript(() => {
+      window.__calls = [];
+      let fs = null;
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Element.prototype.requestFullscreen = async function () {
+        window.__calls.push('fullscreen');
+        fs = this;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(screen, 'orientation', { value: { lock: async (mode) => { window.__calls.push(`lock:${mode}`); }, unlock: () => {} }, configurable: true });
+    });
+    await page.goto(tall.url());
+    await expect(page.locator('#hud')).toContainText('360×640', { timeout: 15_000 });
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect(page.locator('#btn-fullscreen')).toHaveAttribute('data-pressed', '');
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => window.__calls)).toEqual(['fullscreen']);
+  } finally {
+    await tall.stop();
+  }
+});
+
 it('phones without native fullscreen or orientation lock stay unchanged', async ({ browser, host }) => {
   const safari = await (await browser.newContext(iphone)).newPage();
   await safari.addInitScript(() => {
