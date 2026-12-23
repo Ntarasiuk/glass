@@ -1,0 +1,38 @@
+[package]
+name = "glass-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The Android app's native half (`android/`): libglass_android.so. Built by Gradle through
+# cargo-ndk; on any other OS this crate is only `sps`, so its tests run anywhere.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+anyhow = "1.0.104"
+async-trait = "0.1.92"
+bytes = "1.12.1"
+# The computer's sound (AAudio).
+cpal = "0.18"
+futures-util = "0.3.34"
+glass-proto = { version = "0.24.3", path = "../glass-proto" }
+jni = "0.21"
+ndk = { version = "0.9", features = ["media", "api-level-28"] }
+# cpal finds the audio devices through the app's context.
+ndk-context = "0.1"
+ndk-sys = "0.6"
+opus = "0.4"
+ring = "0.17.14"
+rustls = { version = "0.23.46", default-features = false, features = ["ring"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+webpki-roots = "1"
+webrtc = "0.21.1"
+wtransport = { version = "0.7.2", features = ["dangerous-configuration", "quinn"] }

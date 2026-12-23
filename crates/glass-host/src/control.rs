@@ -13,12 +13,7 @@ use wtransport::{RecvStream, SendStream};
 use crate::media::DisplayInfo;
 
 /// Unidirectional stream type tags (first byte of the stream).
-pub const STREAM_INPUT: u8 = b'I';
-pub const STREAM_FILE: u8 = b'F';
-/// host -> client: a lossless (PNG) picture of part of a stream, see `lossless`.
-pub const STREAM_LOSSLESS: u8 = b'P';
-/// Either way: a clipboard with an image, see `clip` (header, then the image bytes).
-pub const STREAM_CLIPBOARD: u8 = b'C';
+pub use crate::wire::{STREAM_CLIPBOARD, STREAM_FILE, STREAM_INPUT, STREAM_LOSSLESS};
 
 const MAX_MESSAGE: usize = 16 << 20;
 

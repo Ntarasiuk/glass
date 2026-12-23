@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/glass-proto", "crates/glass-host", "crates/glass-gst"]
+members = ["crates/glass-proto", "crates/glass-host", "crates/glass-gst", "crates/glass-android"]
 # glass-gst needs the GStreamer development files; build it with `-p glass-gst`.
 default-members = ["crates/glass-proto", "crates/glass-host"]
 

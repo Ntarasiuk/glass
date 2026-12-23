@@ -6,7 +6,8 @@ every host works unchanged: QUIC datagrams over WebTransport on a tailnet or LAN
 data channels through glassdesk.dev for links that work from anywhere.
 
 Code: `crates/glass-host/src/viewer/` (session, decoding, platform pieces) and
-`crates/glass-host/src/app/remote.rs` (the window).
+`crates/glass-host/src/app/remote.rs` (the window). The Android app compiles the same
+`viewer/` into its native library: see `android/README.md`.
 
 ## Parity with the web viewer
 

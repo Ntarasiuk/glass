@@ -19,6 +19,7 @@ jobs:
     outputs:
       host: ${{ steps.f.outputs.host }}
       site: ${{ steps.f.outputs.site }}
+      android: ${{ steps.f.outputs.android }}
       key: ${{ steps.passed.outputs.key }}
       linux-key: ${{ steps.passed.outputs.linux-key }}
       macos: ${{ steps.passed.outputs.macos }}
@@ -47,6 +48,15 @@ jobs:
               - 'web/**'
               - 'tests/site/**'
               - '.github/workflows/**'
+            android:
+              - 'android/**'
+              - 'crates/glass-android/**'
+              - 'crates/glass-proto/**'
+              - 'crates/glass-host/src/viewer/**'
+              - 'crates/glass-host/src/wire.rs'
+              - 'crates/glass-host/src/account/**'
+              - 'Cargo.*'
+              - '.github/workflows/ci.yml'
       # The key hashes everything a host build reads (git tree ids) and the toolchain. A passing
       # build leaves an artifact named ci-pass-<os>-<key> (host.yml); artifacts can be found from
       # any branch, so the push to main after a merge finds the ones its pull request left (same
@@ -124,3 +134,24 @@ jobs:
         run: npm ci --no-audit --no-fund
       - run: node --test tests/site/site.test.mjs
       - run: node --test tests/site/accounts.test.mjs
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    name: Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: android, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17, cache: gradle }
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.1.12297006' 'platforms;android-37.1' > /dev/null
+      - run: cargo test -p glass-android --locked
+      - working-directory: android
+        run: ./gradlew assembleDebug testDebugUnitTest lint -Pglass.abis=arm64-v8a
+      - uses: actions/upload-artifact@v4
+        with: { name: glass-android-debug, path: android/app/build/outputs/apk/debug/app-debug.apk, retention-days: 7 }

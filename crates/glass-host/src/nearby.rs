@@ -18,6 +18,9 @@ use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::wire::link_local;
+pub use crate::wire::nearby_id as id_for;
+pub(crate) use crate::wire::private;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
 const SERVICE: &str = "_glass._tcp.local.";
@@ -47,12 +50,6 @@ fn daemon() -> Option<&'static ServiceDaemon> {
 fn own_id() -> Option<&'static str> {
     static ID: OnceLock<Option<String>> = OnceLock::new();
     ID.get_or_init(|| Some(id_for(&crate::remote::HostKey::load_or_create().ok()?.public()))).as_deref()
-}
-
-/// The id a computer with this public key announces itself by.
-pub fn id_for(key: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, format!("glass-nearby-v1\n{key}").as_bytes());
-    digest.as_ref()[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Who this computer is to a viewer that reaches it directly, for /config.json: its id, the
@@ -234,13 +231,6 @@ fn parse(id: &str, name: &str, os: &str, tls: &str, port: u16, addrs: &[IpAddr],
     })
 }
 
-fn link_local(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_link_local(),
-        IpAddr::V6(v6) => v6.segments()[0] & 0xffc0 == 0xfe80,
-    }
-}
-
 /// A network this computer is directly on.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Net {
@@ -286,16 +276,6 @@ fn on_link_in(peer: IpAddr, nets: &[Net]) -> bool {
         return false;
     }
     nets.iter().any(|n| same_net(peer, n.ip, n.prefix))
-}
-
-/// Home and office address ranges: an ISP that hands every customer a public address on
-/// one big subnet doesn't make its other customers "nearby".
-pub(crate) fn private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
-        // Unique local (fc00::/7) and link-local.
-        IpAddr::V6(v6) => v6.segments()[0] & 0xfe00 == 0xfc00 || link_local(ip),
-    }
 }
 
 fn same_net(a: IpAddr, b: IpAddr, prefix: u8) -> bool {
