@@ -2455,8 +2455,8 @@ function setTrackpad(on, chosen = false) {
   ui.toast({
     text: on
       ? 'Trackpad: drag to move the pointer, tap to click, two-finger tap to right-click, double-tap and hold to drag, two fingers to scroll, pinch to zoom.'
-      : 'Touch: tap where you want to click.',
-    timeout: on ? 7000 : 2500,
+      : 'Touch: tap where you want to click, two fingers to scroll, pinch to zoom, three fingers to move the zoomed view.',
+    timeout: 7000,
   });
 }
 setTrackpad(trackpadOn);

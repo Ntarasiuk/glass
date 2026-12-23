@@ -206,6 +206,58 @@ it('trackpad mode moves a cursor, clicks, right-clicks, drags and scrolls', asyn
   await expect(page.locator('#tp-cursor')).toBeHidden();
 });
 
+it('zoomed in, two fingers scroll the computer and three move the view (direct touch)', async ({ browser, host }) => {
+  const page = await (await browser.newContext(phone)).newPage();
+  await page.addInitScript(() => localStorage.setItem('glass.trackpad', '0'));
+  await page.goto(host.url());
+  await expectVideo(page);
+  // Touches from the browser itself: it reports a frame's fingers one after the other.
+  const cdp = await page.context().newCDPSession(page);
+  const swipe = async (from, step, n, lift = from.map((_, i) => i)) => {
+    let at = from.map(([x, y], id) => ({ x, y, id }));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at });
+    for (let i = 0; i < n; i++) {
+      at = at.map((p) => ({ ...p, x: p.x + step(p.id)[0], y: p.y + step(p.id)[1] }));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at });
+    }
+    // Lifted one by one, those left moving a little, as fingers do.
+    for (const id of lift) {
+      at = at.filter((p) => p.id !== id).map((p) => ({ ...p, y: p.y - 1 }));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: at });
+      if (at.length) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at });
+    }
+  };
+  const view = () => page.locator('#screens').evaluate((el) => el.style.transform);
+  const scrolled = async () => (await host.input('scroll')).events.reduce((s, e) => ({ dx: s.dx + e.dx, dy: s.dy + e.dy }), { dx: 0, dy: 0 });
+  const r = await page.locator('#screens [data-stream]:not(.hidden)').first().boundingBox();
+  const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+
+  // Not zoomed: a quick swipe with one finger above the other, drifting apart a little.
+  await host.clearInput();
+  await swipe([[x - 20, y + 60], [x + 20, y + 140]], (id) => [0, id ? -22 : -25], 6);
+  await expect.poll(async () => (await scrolled()).dy).toBeGreaterThan(0);
+  expect(await view()).toBe('');
+
+  await swipe([[x - 20, y], [x + 20, y]], (id) => [id ? 8 : -8, 0], 6);
+  await expect(page.locator('#zoom-pill')).toBeVisible();
+  const zoomed = await view();
+  expect(zoomed).toMatch(/scale\(3\.4/);
+
+  await host.clearInput();
+  await swipe([[x - 20, y + 60], [x + 20, y + 140]], (id) => [0, id ? -22 : -25], 6);
+  await expect.poll(async () => (await scrolled()).dy).toBeGreaterThan(0);
+  expect(Math.abs((await scrolled()).dx)).toBeLessThan(1); // no jump as they lift
+  expect(await view()).toBe(zoomed);
+
+  await host.clearInput();
+  await swipe([[x - 40, y], [x, y], [x + 40, y]], () => [-10, 0], 6);
+  const [, px] = zoomed.match(/translate\((-?[\d.]+)px/);
+  const [, panned, scale] = (await view()).match(/translate\((-?[\d.]+)px.*scale\(([\d.]+)\)/);
+  expect(Number(panned)).toBeLessThan(Number(px) - 20);
+  expect(zoomed).toContain(`scale(${scale})`);
+  expect((await host.input()).events.filter((e) => e.t !== 'move')).toEqual([]); // nothing clicked or scrolled
+});
+
 it('keyboard and mouse mode pauses and hides the picture, and the whole screen is the trackpad', async ({ browser, host }) => {
   const page = await (await browser.newContext(phone)).newPage();
   await page.goto(host.url());
