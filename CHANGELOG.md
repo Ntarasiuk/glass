@@ -2,6 +2,14 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## 0.25.1
+
+December 23, 2026
+
+### Security
+
+- **A guest can no longer make your computer send requests to other addresses.** Anyone with access, even a view-only link, could sign up for notifications with a made-up address that got past the check for real push services, and Glass would post to it. They couldn't see the answer. Glass now checks the address it really connects to, follows no redirects, and drops any such sign-up saved earlier. Thanks to Ugur Celik (@ucsurf) for reporting it.
+
 ## 0.25.0
 
 December 23, 2026
