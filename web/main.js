@@ -724,8 +724,9 @@ let pressureScale = 1;
 
 // Launched from the home screen there's no browser UI to leave, so fullscreen is moot.
 const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
-// Unless it's how keyboard capture is turned on (Chromium): then it stays, as Capture keyboard.
-if (standalone && !(navigator.keyboard?.lock && document.documentElement.requestFullscreen)) {
+// Unless it's how keyboard capture or mobile landscape lock is turned on: then it stays.
+const canLockLandscape = Boolean(mobile && document.documentElement.requestFullscreen && screen.orientation?.lock);
+if (standalone && !(navigator.keyboard?.lock && document.documentElement.requestFullscreen) && !canLockLandscape) {
   document.getElementById('btn-fullscreen').classList.add('hidden');
 }
 log('info', 'display mode', { standalone: !!standalone });
@@ -2193,45 +2194,132 @@ const CAPTURE_KEY = 'glass.keyboardCapture';
 const canLock = Boolean(navigator.keyboard?.lock && document.documentElement.requestFullscreen);
 let captureWanted = canLock && storage((s) => s.getItem(CAPTURE_KEY)) === '1';
 let leavingOnPurpose = false;
+const fullscreenButton = document.getElementById('btn-fullscreen');
+let fullscreenGen = 0;
+let fullscreenWanted = false;
+let pendingFullscreen = false;
+let orientationLocked = false;
 
-async function enterCapture() {
+function unlockOrientation() {
+  if (!orientationLocked) return;
+  orientationLocked = false;
+  try { screen.orientation?.unlock?.(); } catch {}
+}
+
+function syncFullscreenButton() {
+  fullscreenButton?.toggleAttribute('data-pressed', Boolean(document.fullscreenElement));
+}
+
+async function leaveFullscreen() {
+  if (!document.fullscreenElement) return;
+  leavingOnPurpose = true;
   try {
-    await document.documentElement.requestFullscreen?.();
-    // Chromium only: lets Cmd+W, Cmd+Tab and similar shortcuts reach the remote Mac.
-    await navigator.keyboard?.lock?.();
-    return true;
-  } catch (e) {
-    log('info', 'keyboard capture not granted', { error: String(e?.message ?? e) });
-    return false;
+    await document.exitFullscreen?.();
+  } catch {
+    leavingOnPurpose = false;
+  }
+}
+
+async function enterFullscreen({ persistCapture = false, restored = false } = {}) {
+  if (!document.documentElement.requestFullscreen) return false;
+  const gen = ++fullscreenGen;
+  fullscreenWanted = true;
+  pendingFullscreen = true;
+  leavingOnPurpose = false;
+  try {
+    try {
+      await document.documentElement.requestFullscreen();
+    } catch (e) {
+      log('info', 'keyboard capture not granted', { error: String(e?.message ?? e) });
+    }
+    if (!fullscreenWanted) {
+      if (document.fullscreenElement) {
+        navigator.keyboard?.unlock?.();
+        await leaveFullscreen();
+      }
+      return false;
+    }
+    if (gen !== fullscreenGen) return false;
+    if (!document.fullscreenElement) {
+      fullscreenWanted = false;
+      return false;
+    }
+    let ok = true;
+    if (navigator.keyboard?.lock) {
+      try {
+        // Chromium only: lets Cmd+W, Cmd+Tab and similar shortcuts reach the remote Mac.
+        await navigator.keyboard.lock();
+      } catch (e) {
+        ok = false;
+        log('info', 'keyboard capture not granted', { error: String(e?.message ?? e) });
+      }
+      if (!fullscreenWanted || !document.fullscreenElement) {
+        if (ok) navigator.keyboard?.unlock?.();
+        if (document.fullscreenElement) await leaveFullscreen();
+        return false;
+      }
+      if (gen !== fullscreenGen) return false;
+    }
+    if (ok && canLock && persistCapture) {
+      captureWanted = true;
+      storage((s) => s.setItem(CAPTURE_KEY, '1'));
+    }
+    if (ok && restored) log('info', 'keyboard capture restored on tap');
+    if (canLockLandscape && document.fullscreenElement) {
+      try {
+        await screen.orientation.lock('landscape');
+        if (!fullscreenWanted || !document.fullscreenElement) {
+          try { screen.orientation?.unlock?.(); } catch {}
+          orientationLocked = false;
+          return false;
+        }
+        orientationLocked = true;
+      } catch (e) {
+        log('info', 'orientation lock not granted', { error: String(e?.message ?? e) });
+      }
+    }
+    return ok;
+  } finally {
+    if (gen === fullscreenGen) pendingFullscreen = false;
+    syncFullscreenButton();
   }
 }
 
 async function toggleFullscreen() {
-  if (document.fullscreenElement) {
-    leavingOnPurpose = true;
+  if (document.fullscreenElement || pendingFullscreen) {
+    fullscreenGen++;
+    fullscreenWanted = false;
+    pendingFullscreen = false;
     captureWanted = false;
     storage((s) => s.setItem(CAPTURE_KEY, '0'));
-    navigator.keyboard?.unlock();
-    await document.exitFullscreen().catch(() => {});
+    navigator.keyboard?.unlock?.();
+    unlockOrientation();
+    await leaveFullscreen();
+    syncFullscreenButton();
     return;
   }
-  if (await enterCapture() && canLock) {
-    captureWanted = true;
-    storage((s) => s.setItem(CAPTURE_KEY, '1'));
-  }
+  await enterFullscreen({ persistCapture: true });
 }
 
-if (canLock) {
+document.addEventListener('fullscreenchange', () => {
+  syncFullscreenButton();
+  if (document.fullscreenElement) return;
+  fullscreenGen++;
+  fullscreenWanted = false;
+  pendingFullscreen = false;
+  unlockOrientation();
   // Left fullscreen while on screen without asking here (held Esc): not again this visit.
   // Left by switching apps: the next tap asks again.
-  document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement) return;
+  if (canLock) {
     if (!leavingOnPurpose && document.visibilityState === 'visible') captureWanted = false;
     leavingOnPurpose = false;
-  });
+  }
+});
+
+if (canLock) {
   screens.addEventListener('pointerdown', () => {
-    if (captureWanted && !document.fullscreenElement) {
-      enterCapture().then((ok) => { if (ok) log('info', 'keyboard capture restored on tap'); });
+    if (captureWanted && !document.fullscreenElement && !pendingFullscreen) {
+      enterFullscreen({ restored: true });
     }
   }, { capture: true });
 }
