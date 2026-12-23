@@ -20,7 +20,7 @@ Features:
 - **Full control.** Mouse, trackpad, keyboard, and touch (tap to click, drag, long-press to right-click, two-finger scroll), plus an on-screen keyboard that comes up by itself when a text field on the computer gets the focus, with arrows, Esc and Tab above it.
 - **Fleet (new).** See every computer on your account in one list (model, system, disk, FileVault, firewall, battery), restart or update them from the page with a passkey confirmation, and mark the ones that break your rules. Off until you turn it on, computer by computer: [Glass Fleet](#glass-fleet-new).
 - **Trackpad mode on phones.** The screen works like a laptop trackpad: drag to move the pointer, tap to click, two-finger tap to right-click; zoomed in, the view follows the pointer. The toolbar folds into menus on small screens.
-- **Unlocks a locked Mac.** Type the password at the lock screen from the remote device, even on a MacBook with its lid closed (`glass config lid-awake on`, while it's plugged in).
+- **Unlocks a locked Mac.** Type the password at the lock screen from the remote device, or [use a passkey](#unlock-a-mac-with-a-passkey) (Face ID, a fingerprint), even on a MacBook with its lid closed (`glass config lid-awake on`, while it's plugged in).
 - **Apple Pencil.** Pressure and tilt reach the Mac as tablet input, so drawing apps (Photoshop, Affinity, Krita) respond as they do to a drawing tablet.
 - **Multiple displays.** Show one display, switch between them, or show all of them side by side in their macOS arrangement.
 - **A second display.** Your iPad, a laptop or any browser becomes one more display that extends the Mac's desktop (Displays › Use as a second display), Retina where the screen is.
@@ -458,6 +458,24 @@ Glass keeps the computer awake so you can always reach it, but it leaves the scr
 - **macOS:** turning it on asks for your admin password once, to install `/etc/sudoers.d/glass-lid`. That rule lets Glass run exactly `pmset -a disablesleep 1` and `pmset -a disablesleep 0` and nothing else. Glass only turns back on a sleep it turned off itself. A virtual display (as Glass makes for **Use as a second display**) doesn't keep a closed Mac awake; a real external display does. If your company manages the Mac, its management software may remove the rule; turn the setting on again to reinstall it.
 - **Linux:** no password. While plugged in, Glass holds systemd-logind's `handle-lid-switch` inhibitor, if polkit allows it (it usually does for your own session). GNOME and KDE decide about the lid themselves, so set their own lid action too; Hyprland, Sway and others leave it to logind.
 
+### Unlock a Mac with a passkey
+
+Open a Mac's lock screen from your phone or another computer with Face ID, Touch ID, Windows Hello or your PIN, without typing its password. Off until you turn it on:
+
+- **On the Mac:** Glass app › Settings › **Passkey unlock**, or `glass unlock on`. Uses the passkeys of your glassdesk.dev account (`glass account add`), so it works in the browser wherever you open the Mac with one.
+- **From a viewer (owner):** … › **Passkey unlock** saves a passkey on that device. A browser's works at that address, and needs https; the Glass app's works however you connect.
+
+Either way the Mac asks for an administrator's password once. After that, when the Mac's screen is locked, the viewer offers **Unlock**.
+
+What to expect:
+
+- **Some saved passwords stay locked.** About ten seconds after it locks, macOS closes some of your saved passwords and keys, and only typing the Mac's password opens them again. The desktop, your apps and the login keychain work. To open the rest, lock the Mac and type its password.
+- **After a restart** you still need the password, for FileVault and for signing in.
+- **The password always works** at the lock screen, as before.
+- Not in the Android app yet.
+
+Glass never has your Mac's password. The passkey signs a request that names this Mac and this one time it locked, good for two minutes. A small helper that runs as root (`/Library/PrivilegedHelperTools/dev.glassdesk.unlock`) checks it, and tells macOS to open the screen. To take it all out again: `glass unlock off`, the Glass app, or `glass uninstall`.
+
 ### Keyboard and ⌘ shortcuts on iPad
 
 iPadOS reserves a few shortcuts before any app or web page sees them: ⌘Tab, ⌘Space, ⌘H, ⌘⇧3/4/5, and Globe-key combinations. Glass offers three ways around this:
@@ -548,6 +566,7 @@ glass requests / allow [id] / deny [id]   Connection requests waiting for an ans
 glass chat "…"           Message everyone viewing
 glass notifications      Devices that get notifications (test, off <id>)
 glass mic [install|uninstall]  Viewers' microphones here: status, set up, or remove the driver
+glass unlock [on|off]    Open this Mac's lock screen with your account's passkeys: status, on or off
 glass support            Get help: a code for someone at glassdesk.dev/help (nothing stays afterwards)
 glass privacy on|off     Blank this screen and block local input while viewed
 glass log [-n 20] [--json]   Connection history
@@ -671,7 +690,7 @@ Hyprland keeps its own Super shortcuts. In fullscreen (Ctrl+Shift+F), Chromium's
 - With Tailscale, traffic stays on your private tailnet and goes directly between devices when possible.
 - Access control: a device is let in if Tailscale reports it belongs to the same user as the Mac, if it presents the access token, or (as a guest) if its Tailscale user is named by an access rule or `tailnet-members` is on. Glass sends nothing to a session (video, audio, clipboard, input) until it is authenticated. Links, single sign-on, LDAP, access rules, posture checks and passkeys can narrow that further; see above.
 - On the local network Glass announces a computer's name, operating system, Glass version, an id made for this, and its tailnet name when it has one, nothing else (`glass config nearby off` stops it). A device there, or on a VPN into it, with no token, link or pass gets in only when the person at the computer allows it. To an app that connects directly Glass also gives its hostname and a public key made for this (not the one links from anywhere carry), which the app remembers the computer by.
-- Glass runs as your user (a LaunchAgent on macOS, a systemd user service on Linux, a sign-in entry on Windows), never as root. On Windows you can opt into the Glass Secure Desktop service, whose SYSTEM helper only serves your own Glass (see [Windows host](#windows-host-beta)). The one exception you can opt into: **Stay awake with the lid closed** on a Mac installs a sudoers rule that lets it turn sleep off and on (`pmset -a disablesleep 0|1`), nothing else.
+- Glass runs as your user (a LaunchAgent on macOS, a systemd user service on Linux, a sign-in entry on Windows), never as root. On Windows you can opt into the Glass Secure Desktop service, whose SYSTEM helper only serves your own Glass (see [Windows host](#windows-host-beta)). Two exceptions you can opt into on a Mac: **Stay awake with the lid closed** installs a sudoers rule that lets it turn sleep off and on (`pmset -a disablesleep 0|1`), nothing else; and **Passkey unlock** installs a root helper that opens the lock screen for passkeys pinned with an administrator's password, and nothing else (see [Unlock a Mac with a passkey](#unlock-a-mac-with-a-passkey)).
 - Keys pressed into a password field, or anywhere while a Linux session is locked, aren't shown to viewers or logged.
 - The file browser is for the computer's owner only (not links or guests), sees only the home folder (no `..`, no symlinks out), and moves to the Trash rather than deleting.
 - Fleet (opt-in) sends a computer's details to your glassdesk.dev account and lets that account ask for a fixed set of actions, each signed by your passkey and checked by the computer itself. See [Glass Fleet](#glass-fleet-new) for what's sent and what can and can't happen.
@@ -731,7 +750,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 **Does it stream audio?** Yes, the host's system audio, toggled per device.
 
-**Can I control a locked Mac?** Yes; type your password at the lock screen. With **Stay awake with the lid closed** on, that works on a closed MacBook too, while it's plugged in. FileVault still requires one local login after a reboot.
+**Can I control a locked Mac?** Yes; type your password at the lock screen, or [unlock it with a passkey](#unlock-a-mac-with-a-passkey). With **Stay awake with the lid closed** on, that works on a closed MacBook too, while it's plugged in. FileVault still requires one local login after a reboot.
 
 ## Feedback
 

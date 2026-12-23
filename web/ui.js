@@ -232,7 +232,7 @@ export function onPress(button, fn) {
 }
 
 
-export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () => {}, onSelectDisplay, onSharp, onListWindows, onSelectWindow, onShortcut, shortcuts, swapCmdOption, onSwapCmdOption, ctrlAsCmd, onCtrlAsCmd, pcKeyboard, onPcKeyboard, onKeyboard, onUploadFiles, onRequestFiles, onAudio, onMic, onTalk = () => {}, onCamera = () => {}, onFullscreen, onToggleStats, onPrivacy, onRestart, onSas, onToken, onTerminal = () => {}, onOpenDevice = () => {}, onOpenMore = () => {}, onTrackpad = () => {}, onPad = () => {}, autoKeyboard = null, viewerKeys = null, onExtend = () => {}, resolution = 'auto', onResolution, lowData = false, onLowData, fitSizes = () => [], deviceName = () => 'device' }) {
+export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () => {}, onSelectDisplay, onSharp, onListWindows, onSelectWindow, onShortcut, shortcuts, swapCmdOption, onSwapCmdOption, ctrlAsCmd, onCtrlAsCmd, pcKeyboard, onPcKeyboard, onKeyboard, onUploadFiles, onRequestFiles, onAudio, onMic, onTalk = () => {}, onCamera = () => {}, onFullscreen, onToggleStats, onPrivacy, onUnlockSetup, onRestart, onSas, onToken, onTerminal = () => {}, onOpenDevice = () => {}, onOpenMore = () => {}, onTrackpad = () => {}, onPad = () => {}, autoKeyboard = null, viewerKeys = null, onExtend = () => {}, resolution = 'auto', onResolution, lowData = false, onLowData, fitSizes = () => [], deviceName = () => 'device' }) {
   const toolbar = $('toolbar');
   const keys = $('keys');
   const menus = Object.fromEntries(['machines', 'displays', 'shortcuts', 'more', 'ports', 'device'].map((name) => [
@@ -775,6 +775,7 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
   queueMicrotask(refreshViewerKeys);
   function renderMore() {
     const items = [checkItem('Stats', viewerKeys?.label('stats') ?? '', statsOn, () => onToggleStats?.(), { close: true, kbd: true })];
+    if (unlockNow) items.unshift(menuItem('Unlock', 'with passkey', unlockNow), menuSeparator());
     // Ctrl+Alt+Del: any input-capable viewer of a Windows host (needs the secure-desktop service).
     if (hostOs === 'windows' && canInput) {
       items.push(menuItem('Send Ctrl+Alt+Del', 'secure attention', () => onSas?.()));
@@ -799,6 +800,9 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
     if (privacyAvailable) {
       items.push(checkItem('Privacy screen', "Blanks its screen and ignores its keyboard and mouse while you're connected", privacyOn, (on) => onPrivacy?.(on), { close: true }));
     }
+    if (unlockAvailable) {
+      items.push(menuItem('Passkey unlock…', 'Face ID or fingerprint', () => onUnlockSetup?.()));
+    }
     if (consoleUrl) {
       items.push(menuItem('Console', 'Links, people and settings', () => open(consoleUrl, '_blank', 'noopener')));
     }
@@ -815,6 +819,8 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
   }
   let padAvailable = false; // a touch screen: it can be just a trackpad and keyboard
   let padActive = false;
+  let unlockNow; // the screen is locked, and this opens it
+  let unlockAvailable = false; // owner of a Mac, and this page can have passkeys
   let consoleUrl; // the owner's console (/admin/), from the Computer menu
   let extendAvailable = false; // owner, and the host can add a display
   let extended = false; // this device is a second display now
@@ -836,6 +842,7 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
     update: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
     chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   };
   const svg = (paths, cls) =>
     `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
@@ -927,6 +934,17 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
       $('btn-keyboard').classList.toggle('hidden', !input);
       if (!input) $('btn-shortcuts').classList.add('hidden');
       renderBar();
+      renderMore();
+    },
+    /** `run` opens the locked screen; nothing when it isn't locked. */
+    setUnlock(run) {
+      if (unlockNow === run) return;
+      unlockNow = run;
+      renderMore();
+    },
+    /** The owner can have this device's passkey unlock the Mac. */
+    setUnlockAvailable(on) {
+      unlockAvailable = on;
       renderMore();
     },
     /** "Use as a second display": offered (`available`) and on (`on`). */

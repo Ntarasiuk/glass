@@ -113,7 +113,7 @@ pub(crate) fn as_admin(script: &str, ask: Ask, why: &str) -> anyhow::Result<()> 
     Ok(())
 }
 
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 

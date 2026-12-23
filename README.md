@@ -53,7 +53,7 @@ And the viewer is just a web page. No app to install, no account to create.
 - **Steady on bad Wi-Fi.** Adapts bitrate, reconnects after sleep or tab suspension, never shows a corrupted frame, and asks for a smaller picture when your device struggles.
 
 ### Control
-- **Full control.** Mouse, trackpad, keyboard, touch and pinch to zoom, or trackpad mode on a phone (drag the pointer, the zoomed view follows it). ⌘Tab works on iPad. Unlock a locked Mac from the lock screen, even a MacBook with its lid closed (`glass config lid-awake on`, while it's plugged in).
+- **Full control.** Mouse, trackpad, keyboard, touch and pinch to zoom, or trackpad mode on a phone (drag the pointer, the zoomed view follows it). ⌘Tab works on iPad. Unlock a locked Mac from the lock screen, with its password or a passkey (`glass unlock on`), even a MacBook with its lid closed (`glass config lid-awake on`, while it's plugged in).
 - **Apple Pencil.** Pressure and tilt reach the Mac as tablet input, so drawing apps respond as they do to a drawing tablet.
 - **Keyboards per machine.** ⌘↔Ctrl, PC-keyboard and ⌘/⌥ swaps remembered for each computer, and a shortcut bar for touch screens.
 - **Games.** Capture the mouse (relative motion) for games and 3D apps; game controllers reach Linux hosts, and Windows hosts with the free ViGEmBus driver.
@@ -235,7 +235,7 @@ Found a security issue? Please open a [private security advisory](https://github
 
 **Can Windows be the host?** Yes, in beta: Windows 10 or 11, x64 or Arm. In PowerShell, `irm glassdesk.dev/install.ps1 | iex`. See [Windows host](https://glassdesk.dev/docs#windows-host-beta).
 
-**Can I control a locked Mac?** Yes, type your password at the lock screen. After a reboot, FileVault still needs one local login.
+**Can I control a locked Mac?** Yes, type your password at the lock screen, or use a passkey (`glass unlock on`). After a reboot, FileVault still needs one local login.
 
 **Do updates ask for permissions again?** No: releases are signed with a stable identity, so macOS keeps the grants. A build you made yourself, or Glass run from a terminal (which uses the terminal's permissions), is a different app to macOS and needs its own grant: run `glass setup`.
 

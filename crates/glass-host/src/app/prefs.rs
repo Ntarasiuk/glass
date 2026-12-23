@@ -223,7 +223,7 @@ impl GlassApp {
         } else {
             "While on power, so you can still unlock it from a viewer. Asks for your password once."
         };
-        let connected = vec![
+        let mut connected = vec![
             self.toggle("privacy", "Privacy screen", "Blank this screen and block its keyboard and mouse while someone's connected.", s.privacy, cx),
             self.toggle("lid-awake", "Stay awake with the lid closed", lid_detail, s.lid_awake, cx),
             self.toggle(
@@ -253,6 +253,30 @@ impl GlassApp {
                 cx,
             ),
         ];
+        if let Some(passkeys) = snap.unlock {
+            connected.push(ui::row(
+                "Passkey unlock",
+                match passkeys {
+                    0 if snap.openers == 0 => "Add this Mac to your account first.".into(),
+                    0 => "Opens the lock screen, except for some saved passwords.".into(),
+                    n => format!("On for {n} passkey{}. Some saved passwords stay closed.", if n == 1 { "" } else { "s" }),
+                },
+                match passkeys {
+                    0 => Button::new("unlock-on")
+                        .small()
+                        .label("Turn on…")
+                        .disabled(snap.openers == 0)
+                        .on_click(|_, window, cx| act(window, cx, || crate::unlock::add_account(crate::mic::Ask::Dialog)))
+                        .into_any_element(),
+                    _ => Button::new("unlock-off")
+                        .small()
+                        .label("Turn off…")
+                        .on_click(|_, window, cx| act(window, cx, || crate::unlock::off(crate::mic::Ask::Dialog)))
+                        .into_any_element(),
+                },
+                cx,
+            ));
+        }
 
         let mut notify: Vec<AnyElement> = snap
             .notify

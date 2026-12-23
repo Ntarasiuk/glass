@@ -27,11 +27,13 @@ jobs:
       # saves none of its own.
       - uses: Swatinem/rust-cache@v2
         with: { shared-key: 'release-${{ matrix.target }}', save-if: "${{ github.ref == 'refs/heads/main' }}" }
-      - run: cargo build --release -p glass-host --target ${{ matrix.target }}
+      - run: cargo build --release -p glass-host -p glass-unlock --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: glass-host-${{ matrix.target }}
-          path: target/${{ matrix.target }}/release/glass-host
+          path: |
+            target/${{ matrix.target }}/release/glass-host
+            target/${{ matrix.target }}/release/glass-unlock
           if-no-files-found: error
 
   # One universal binary, the audio driver and the signature.

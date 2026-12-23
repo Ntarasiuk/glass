@@ -1,11 +1,15 @@
 // Passkeys for links made with `glass link --passkey`: the host asks this browser to create
-// one when the link is opened, then to sign a fresh challenge every time it signs in.
+// one when the link is opened, then to sign a fresh challenge every time it signs in. Also
+// for unlocking a Mac (unlock.js).
 
 const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
-/** Answers a host `passkey` message; `{ mode: 'error' }` if the browser declines. */
-export async function answerPasskey({ mode, challenge, user, credential, uv = false }) {
+/**
+ * Answers a host `passkey` message; `{ mode: 'error' }` if the browser declines.
+ * `credentials`: any of these would do. `discoverable: false`: keep it out of sign-in lists.
+ */
+export async function answerPasskey({ mode, challenge, user, credential, credentials = [credential], uv = false, discoverable = true }) {
   // The host may require Face ID / Touch ID / a PIN (device posture), not just a tap.
   const userVerification = uv ? 'required' : 'preferred';
   try {
@@ -16,7 +20,7 @@ export async function answerPasskey({ mode, challenge, user, credential, uv = fa
           rp: { name: 'Glass' },
           user: { id: crypto.getRandomValues(new Uint8Array(16)), name: user, displayName: user },
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-          authenticatorSelection: { residentKey: 'preferred', userVerification },
+          authenticatorSelection: { residentKey: discoverable ? 'preferred' : 'discouraged', userVerification },
           timeout: 120_000,
         },
       });
@@ -31,7 +35,7 @@ export async function answerPasskey({ mode, challenge, user, credential, uv = fa
     const cred = await navigator.credentials.get({
       publicKey: {
         challenge: unb64(challenge),
-        allowCredentials: [{ type: 'public-key', id: unb64(credential) }],
+        allowCredentials: credentials.map((id) => ({ type: 'public-key', id: unb64(id) })),
         userVerification,
         timeout: 120_000,
       },
