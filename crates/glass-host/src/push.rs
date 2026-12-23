@@ -259,10 +259,16 @@ fn keys_match(a: &str, b: &str) -> bool {
 
 /// Only real push services: a viewer must not be able to make this host post to any URL.
 fn check_endpoint(endpoint: &str) -> Result<()> {
-    let host = endpoint
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split('/').next())
-        .context("push endpoint must be https")?;
+    // Parsed as ureq will parse it, so the host checked here is the host it connects to.
+    let uri: ureq::http::Uri = endpoint.parse().context("push endpoint")?;
+    if uri.scheme_str() != Some("https") {
+        bail!("push endpoint must be https");
+    }
+    let authority = uri.authority().context("push endpoint has no host")?;
+    if authority.as_str().contains('@') || authority.port_u16().is_some_and(|p| p != 443) {
+        bail!("not a push service's address");
+    }
+    let host = authority.host();
     const SERVICES: [&str; 6] = [
         "fcm.googleapis.com",
         "android.googleapis.com",
@@ -479,8 +485,23 @@ fn payload(note: &Note, sub: &Subscription, badge: u32) -> Value {
 
 struct Gone;
 
+/// Follows no redirects: a push service has no need of them, and one could lead anywhere.
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(15)))
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .build()
+        .new_agent()
+}
+
 /// Ok(true): delivered; Ok(false): failed for now; Err(Gone): the subscription is dead.
 fn deliver(sub: &Subscription, payload: &Value) -> Result<bool, Gone> {
+    // Again here: one saved by an older version may not pass the check it does now.
+    if let Err(e) = check_endpoint(&sub.endpoint) {
+        tracing::warn!("push to {}: {e:#}", sub.device);
+        return Err(Gone);
+    }
     // Tests: record what would be sent instead of calling a real push service.
     if crate::testmode::enabled() {
         crate::testmode::record("push", json!({ "device": sub.device, "endpoint": sub.endpoint, "payload": payload }));
@@ -490,12 +511,7 @@ fn deliver(sub: &Subscription, payload: &Value) -> Result<bool, Gone> {
         let ua_public = B64.decode(sub.p256dh.trim_end_matches('='))?;
         let auth = B64.decode(sub.auth.trim_end_matches('='))?;
         let body = encrypt(&serde_json::to_vec(payload)?, &ua_public, &auth)?;
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(15)))
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let response = agent
+        let response = agent()
             .post(&sub.endpoint)
             .header("Authorization", authorization(&sub.endpoint)?)
             .header("Content-Encoding", "aes128gcm")
@@ -649,5 +665,57 @@ mod tests {
         assert!(check_endpoint("http://fcm.googleapis.com/x").is_err());
         assert!(check_endpoint("https://fcm.googleapis.com.evil.example/x").is_err());
         assert!(check_endpoint("https://localhost:8080/").is_err());
+        assert!(check_endpoint("https://fcm.googleapis.com:443/fcm/send/abc").is_ok());
+        assert!(check_endpoint("https://wns2-by3p.notify.windows.com/w/?token=a%2fb").is_ok());
+        for bad in [
+            "https://127.0.0.1:8443?.fcm.googleapis.com",
+            "https://127.0.0.1:8443#.fcm.googleapis.com",
+            "https://evil.example?.fcm.googleapis.com",
+            "https://evil.example#.fcm.googleapis.com",
+            "https://evil.example\\.fcm.googleapis.com/x",
+            "https://evil.example@fcm.googleapis.com/x",
+            "https://fcm.googleapis.com@evil.example/x",
+            "https://fcm.googleapis.com:8443/x",
+            "https://",
+            "https:///x",
+            "fcm.googleapis.com",
+            "",
+        ] {
+            assert!(check_endpoint(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_bad_endpoint_saved_earlier_is_forgotten() {
+        let sub: Subscription = serde_json::from_str(
+            r#"{"id":"i","endpoint":"https://127.0.0.1:1?.fcm.googleapis.com","p256dh":"p","auth":"a","key":"k","device":"d","url":"u","owner":false,"kinds":{},"created":1}"#,
+        )
+        .unwrap();
+        assert!(matches!(deliver(&sub, &json!({})), Err(Gone)));
+    }
+
+    #[test]
+    fn redirects_are_not_followed() {
+        use std::io::{Read, Write};
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let to = target.local_addr().unwrap();
+        let service = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", service.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut c, _) = service.accept().unwrap();
+            let mut got = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !got.ends_with(b"body") {
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0, "closed early");
+                got.extend_from_slice(&buf[..n]);
+            }
+            write!(c, "HTTP/1.1 302 Found\r\nLocation: http://{to}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let response = agent().post(&url).send(&b"body"[..]).unwrap();
+        served.join().unwrap();
+        assert_eq!(response.status().as_u16(), 302);
+        assert!(target.accept().is_err(), "it went where the redirect pointed");
     }
 }
