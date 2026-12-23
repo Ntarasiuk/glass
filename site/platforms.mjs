@@ -29,14 +29,14 @@ export const HOST_PAGES = [
       ['120 fps and Display P3', 'Hardware H.264 or HEVC through VideoToolbox, up to 120 frames a second on a fast display, and wide colour that isn’t clipped to sRGB.'],
       ['Sharp text', 'Native size, HEVC 4:2:2 colour while things move, and a lossless 4:4:4 picture once the screen is still.'],
       ['Your iPad as a second display', 'The desktop extends onto it, Retina where the screen is, like Sidecar with nothing to install.'],
-      ['A locked Mac, even with the lid closed', 'Type your password at the lock screen from the viewer. <code>glass config lid-awake on</code> keeps a closed MacBook awake while it’s plugged in.'],
+      ['A locked Mac, even with the lid closed', 'Type your password at the lock screen from the viewer, or <a href="/docs#unlock-a-mac-with-a-passkey">use a passkey</a>: Face ID, Touch ID or your PIN. <code>glass config lid-awake on</code> keeps a closed MacBook awake while it’s plugged in.'],
       ['Apple Pencil and your microphone', 'Pressure and tilt reach the Mac as tablet input; your mic comes in as Glass Microphone (<code>glass mic install</code>).'],
       ['Agents, Claude Code and Codex', '<code>glass mcp</code> lets an agent read app windows through Accessibility and press buttons without moving your pointer. With Claude Code or Codex signed in, chat with it from the viewer.'],
       ['One window', 'Stream a single app’s window instead of the whole display.'],
       ['The Glass app', 'In Applications and the menu bar: who’s connected, links with QR codes, machines, history, agents and settings.'],
     ],
     notes: [
-      'Glass runs as your user (a LaunchAgent), never as root. The one exception you can opt into: <b>Stay awake with the lid closed</b> installs a sudoers rule that can only run <code>pmset -a disablesleep 0|1</code>.',
+      'Glass runs as your user (a LaunchAgent), never as root. Two exceptions you can opt into: <b>Stay awake with the lid closed</b> installs a sudoers rule that can only run <code>pmset -a disablesleep 0|1</code>, and <b>Passkey unlock</b> installs a small helper that can only open the lock screen for passkeys you added.',
       'FileVault still needs one local login after a restart.',
     ],
     faq: [

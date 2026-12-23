@@ -462,8 +462,8 @@ Glass keeps the computer awake so you can always reach it, but it leaves the scr
 
 Open a Mac's lock screen from your phone or another computer with Face ID, Touch ID, Windows Hello or your PIN, without typing its password. Off until you turn it on:
 
-- **On the Mac:** Glass app › Settings › **Passkey unlock**, or `glass unlock on`. Uses the passkeys of your glassdesk.dev account (`glass account add`), so it works in the browser wherever you open the Mac with one.
-- **From a viewer (owner):** … › **Passkey unlock** saves a passkey on that device. A browser's works at that address, and needs https; the Glass app's works however you connect.
+- **On the Mac:** Glass app › Settings › **Passkey unlock**, or `glass unlock on`. Uses the passkeys of your glassdesk.dev account (`glass account add`), so it works when you open the Mac from [glassdesk.dev/computers](https://glassdesk.dev/computers), on any device that has one.
+- **From a viewer (owner):** … › **Passkey unlock** saves a passkey for the address you have open (it needs https), such as the Mac's own on your tailnet. In the Glass app it saves one that works however that app connects.
 
 Either way the Mac asks for an administrator's password once. After that, when the Mac's screen is locked, the viewer offers **Unlock**.
 
@@ -730,6 +730,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - **The Mac's input is still Glass Microphone (or BlackHole):** Glass puts your previous input back when the mic turns off, and at its next start if it stopped while a mic was on. Or pick it in System Settings › Sound › Input.
 - **Displays missing:** sleeping displays aren't capturable; Glass keeps displays awake while running and wakes them on start.
 - **The lock screen says the password is incorrect when it isn't:** update Glass (`glass update`). Older versions' typing didn't count as someone at the computer, so while the display slept macOS rejected the password without checking it.
+- **The Mac is locked and there's no Unlock button:** the passkey was saved for another address, or in another app. Open the Mac where you saved it, or save one here (… › **Passkey unlock**). `glass unlock` on the Mac says how many it has. A view-only link never gets the button.
 - **A MacBook goes to sleep when its lid closes:** turn on **Stay awake with the lid closed** (`glass config lid-awake on`) and keep it plugged in. `pmset -g | grep SleepDisabled` shows `1` while it's in effect.
 
 ## FAQ
