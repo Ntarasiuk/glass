@@ -206,6 +206,58 @@ it('trackpad mode moves a cursor, clicks, right-clicks, drags and scrolls', asyn
   await expect(page.locator('#tp-cursor')).toBeHidden();
 });
 
+it('zoomed in, two fingers scroll the computer and three move the view (direct touch)', async ({ browser, host }) => {
+  const page = await (await browser.newContext(phone)).newPage();
+  await page.addInitScript(() => localStorage.setItem('glass.trackpad', '0'));
+  await page.goto(host.url());
+  await expectVideo(page);
+  // Touches from the browser itself: it reports a frame's fingers one after the other.
+  const cdp = await page.context().newCDPSession(page);
+  const swipe = async (from, step, n, lift = from.map((_, i) => i)) => {
+    let at = from.map(([x, y], id) => ({ x, y, id }));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at });
+    for (let i = 0; i < n; i++) {
+      at = at.map((p) => ({ ...p, x: p.x + step(p.id)[0], y: p.y + step(p.id)[1] }));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at });
+    }
+    // Lifted one by one, those left moving a little, as fingers do.
+    for (const id of lift) {
+      at = at.filter((p) => p.id !== id).map((p) => ({ ...p, y: p.y - 1 }));
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: at });
+      if (at.length) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at });
+    }
+  };
+  const view = () => page.locator('#screens').evaluate((el) => el.style.transform);
+  const scrolled = async () => (await host.input('scroll')).events.reduce((s, e) => ({ dx: s.dx + e.dx, dy: s.dy + e.dy }), { dx: 0, dy: 0 });
+  const r = await page.locator('#screens [data-stream]:not(.hidden)').first().boundingBox();
+  const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+
+  // Not zoomed: a quick swipe with one finger above the other, drifting apart a little.
+  await host.clearInput();
+  await swipe([[x - 20, y + 60], [x + 20, y + 140]], (id) => [0, id ? -22 : -25], 6);
+  await expect.poll(async () => (await scrolled()).dy).toBeGreaterThan(0);
+  expect(await view()).toBe('');
+
+  await swipe([[x - 20, y], [x + 20, y]], (id) => [id ? 8 : -8, 0], 6);
+  await expect(page.locator('#zoom-pill')).toBeVisible();
+  const zoomed = await view();
+  expect(zoomed).toMatch(/scale\(3\.4/);
+
+  await host.clearInput();
+  await swipe([[x - 20, y + 60], [x + 20, y + 140]], (id) => [0, id ? -22 : -25], 6);
+  await expect.poll(async () => (await scrolled()).dy).toBeGreaterThan(0);
+  expect(Math.abs((await scrolled()).dx)).toBeLessThan(1); // no jump as they lift
+  expect(await view()).toBe(zoomed);
+
+  await host.clearInput();
+  await swipe([[x - 40, y], [x, y], [x + 40, y]], () => [-10, 0], 6);
+  const [, px] = zoomed.match(/translate\((-?[\d.]+)px/);
+  const [, panned, scale] = (await view()).match(/translate\((-?[\d.]+)px.*scale\(([\d.]+)\)/);
+  expect(Number(panned)).toBeLessThan(Number(px) - 20);
+  expect(zoomed).toContain(`scale(${scale})`);
+  expect((await host.input()).events.filter((e) => e.t !== 'move')).toEqual([]); // nothing clicked or scrolled
+});
+
 it('keyboard and mouse mode pauses and hides the picture, and the whole screen is the trackpad', async ({ browser, host }) => {
   const page = await (await browser.newContext(phone)).newPage();
   await page.goto(host.url());
@@ -430,4 +482,331 @@ it('a browser that shrinks the page for the keyboard does not squeeze the pictur
   await page.evaluate(() => window.keyboard(0));
   await expect.poll(() => pictureTop(page)).toBe(0);
   expect(await page.evaluate(() => document.getElementById('screens').style.height)).toBe('');
+});
+
+const androidPhone = { ...phone, userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36' };
+const iphone = { ...phone, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1' };
+
+it('Android goes landscape only through fullscreen and orientation lock', async ({ browser, host }) => {
+  const page = await (await browser.newContext(androidPhone)).newPage();
+  await page.addInitScript(() => {
+    window.__calls = [];
+    let fullscreenElement = null;
+    Object.defineProperty(document, 'fullscreenElement', { get: () => fullscreenElement, configurable: true });
+    Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true });
+    Element.prototype.requestFullscreen = async function () {
+      window.__calls.push('fullscreen');
+      fullscreenElement = this;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    document.exitFullscreen = async () => {
+      window.__calls.push('exit');
+      fullscreenElement = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    Object.defineProperty(screen, 'orientation', {
+      value: {
+        lock: async (mode) => { window.__calls.push(`lock:${mode}`); },
+        unlock: () => { window.__calls.push('unlock'); },
+      },
+      configurable: true,
+    });
+    window.__systemExitFullscreen = () => {
+      fullscreenElement = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+  });
+  await page.goto(host.url());
+  await expectVideo(page);
+  expect(await page.evaluate(() => window.__calls)).toEqual([]);
+
+  await toolbarClick(page, 'btn-fullscreen');
+  await expect.poll(() => page.evaluate(() => window.__calls)).toEqual(['fullscreen', 'lock:landscape']);
+  await expect(page.locator('#btn-fullscreen')).toHaveAttribute('data-pressed', '');
+
+  await toolbarClick(page, 'btn-fullscreen');
+  await expect.poll(() => page.evaluate(() => window.__calls)).toEqual(['fullscreen', 'lock:landscape', 'unlock', 'exit']);
+  await expect(page.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+
+  await toolbarClick(page, 'btn-fullscreen');
+  await expect.poll(() => page.evaluate(() => window.__calls.slice(-2))).toEqual(['fullscreen', 'lock:landscape']);
+  await page.evaluate(() => window.__systemExitFullscreen());
+  await expect.poll(() => page.evaluate(() => window.__calls.at(-1))).toBe('unlock');
+  await expect(page.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+});
+
+it('a picture taller than wide goes fullscreen as it is', async ({ browser }) => {
+  const tall = await new Host({ env: { GLASS_TEST_SIZE: '360x640' } }).start();
+  try {
+    const page = await (await browser.newContext(androidPhone)).newPage();
+    await page.addInitScript(() => {
+      window.__calls = [];
+      let fs = null;
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Element.prototype.requestFullscreen = async function () {
+        window.__calls.push('fullscreen');
+        fs = this;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(screen, 'orientation', { value: { lock: async (mode) => { window.__calls.push(`lock:${mode}`); }, unlock: () => {} }, configurable: true });
+    });
+    await page.goto(tall.url());
+    await expect(page.locator('#hud')).toContainText('360×640', { timeout: 15_000 });
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect(page.locator('#btn-fullscreen')).toHaveAttribute('data-pressed', '');
+    await page.waitForTimeout(200);
+    expect(await page.evaluate(() => window.__calls)).toEqual(['fullscreen']);
+  } finally {
+    await tall.stop();
+  }
+});
+
+it('phones without native fullscreen or orientation lock stay unchanged', async ({ browser, host }) => {
+  const safari = await (await browser.newContext(iphone)).newPage();
+  await safari.addInitScript(() => {
+    Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined, configurable: true });
+    Object.defineProperty(screen, 'orientation', { value: {}, configurable: true });
+  });
+  await safari.goto(host.url());
+  await expectVideo(safari);
+  await toolbarClick(safari, 'btn-fullscreen');
+  await expect(safari.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+  expect(await safari.evaluate(() => [document.getElementById('screens').clientWidth, document.getElementById('screens').clientHeight])).toEqual([390, 844]);
+  await safari.context().close();
+
+  const iosPwa = await (await browser.newContext(iphone)).newPage();
+  await iosPwa.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+    Object.defineProperty(Element.prototype, 'requestFullscreen', { value: undefined, configurable: true });
+    Object.defineProperty(screen, 'orientation', { value: {}, configurable: true });
+  });
+  await iosPwa.goto(host.url());
+  await expectVideo(iosPwa);
+  expect(await iosPwa.locator('#btn-fullscreen').evaluate((el) => el.classList.contains('hidden'))).toBe(true);
+  await iosPwa.context().close();
+
+  const androidPwa = await (await browser.newContext(androidPhone)).newPage();
+  await androidPwa.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true });
+    Element.prototype.requestFullscreen = async function () {};
+    Object.defineProperty(screen, 'orientation', {
+      value: { lock: async () => {}, unlock: () => {} },
+      configurable: true,
+    });
+  });
+  await androidPwa.goto(host.url());
+  await expectVideo(androidPwa);
+  expect(await androidPwa.locator('#btn-fullscreen').evaluate((el) => el.classList.contains('hidden'))).toBe(false);
+  await androidPwa.context().close();
+});
+
+it('cancelling fullscreen while orientation lock or fullscreen entry is pending cleans up both', async ({ browser, host }) => {
+  const pathA = await (await browser.newContext(androidPhone)).newPage();
+  await pathA.addInitScript(() => {
+    window.__calls = [];
+    let fs = null;
+    let releaseLock;
+    Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+    Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true });
+    Element.prototype.requestFullscreen = async function () {
+      window.__calls.push('fullscreen');
+      fs = this;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    document.exitFullscreen = async () => {
+      window.__calls.push('exit');
+      fs = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    Object.defineProperty(screen, 'orientation', {
+      value: {
+        lock: (mode) => new Promise((resolve) => {
+          window.__calls.push(`lock:${mode}`);
+          releaseLock = resolve;
+        }),
+        unlock: () => { window.__calls.push('unlock'); },
+      },
+      configurable: true,
+    });
+    window.__releaseLock = () => releaseLock?.();
+  });
+  await pathA.goto(host.url());
+  await expectVideo(pathA);
+  await toolbarClick(pathA, 'btn-fullscreen');
+  await expect.poll(() => pathA.evaluate(() => window.__calls)).toEqual(['fullscreen', 'lock:landscape']);
+  await toolbarClick(pathA, 'btn-fullscreen');
+  await expect.poll(() => pathA.evaluate(() => window.__calls)).toEqual(['fullscreen', 'lock:landscape', 'exit']);
+  await pathA.evaluate(() => window.__releaseLock());
+  await expect.poll(() => pathA.evaluate(() => window.__calls)).toEqual(['fullscreen', 'lock:landscape', 'exit', 'unlock']);
+  await expect(pathA.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+  await pathA.context().close();
+
+  const pathB = await (await browser.newContext(androidPhone)).newPage();
+  await pathB.addInitScript(() => {
+    window.__calls = [];
+    let fs = null;
+    let releaseFs;
+    Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+    Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true });
+    Element.prototype.requestFullscreen = function () {
+      window.__calls.push('fullscreen');
+      return new Promise((resolve) => {
+        releaseFs = () => {
+          fs = this;
+          document.dispatchEvent(new Event('fullscreenchange'));
+          resolve();
+        };
+      });
+    };
+    document.exitFullscreen = async () => {
+      window.__calls.push('exit');
+      fs = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    };
+    Object.defineProperty(screen, 'orientation', {
+      value: {
+        lock: async (mode) => { window.__calls.push(`lock:${mode}`); },
+        unlock: () => { window.__calls.push('unlock'); },
+      },
+      configurable: true,
+    });
+    window.__releaseFs = () => releaseFs?.();
+  });
+  await pathB.goto(host.url());
+  await expectVideo(pathB);
+  await toolbarClick(pathB, 'btn-fullscreen');
+  await expect.poll(() => pathB.evaluate(() => window.__calls)).toEqual(['fullscreen']);
+  await toolbarClick(pathB, 'btn-fullscreen');
+  await pathB.evaluate(() => window.__releaseFs());
+  await expect.poll(() => pathB.evaluate(() => window.__calls)).toEqual(['fullscreen', 'exit']);
+  expect(await pathB.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+  await expect(pathB.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+  await pathB.context().close();
+});
+
+it('re-entering fullscreen while a cancelled requestFullscreen or orientation lock is pending keeps the active session intact', async ({ browser, host }) => {
+  const openDeferredFs = async () => {
+    const page = await (await browser.newContext(androidPhone)).newPage();
+    await page.addInitScript(() => {
+      window.__calls = [];
+      window.__rfs = [];
+      let fs = null;
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true });
+      Element.prototype.requestFullscreen = function () {
+        window.__calls.push(`fullscreen#${window.__rfs.length}`);
+        const target = this;
+        return new Promise((resolve, reject) => {
+          window.__rfs.push({
+            resolve: () => {
+              fs = target;
+              document.dispatchEvent(new Event('fullscreenchange'));
+              resolve();
+            },
+            reject: () => reject(new DOMException('aborted', 'AbortError')),
+          });
+        });
+      };
+      document.exitFullscreen = async () => {
+        window.__calls.push('exit');
+        fs = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(screen, 'orientation', {
+        value: {
+          lock: async (mode) => { window.__calls.push(`lock:${mode}`); },
+          unlock: () => { window.__calls.push('unlock'); },
+        },
+        configurable: true,
+      });
+    });
+    await page.goto(host.url());
+    await expectVideo(page);
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect.poll(() => page.evaluate(() => window.__rfs.length)).toBe(1);
+    await toolbarClick(page, 'btn-fullscreen');
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect.poll(() => page.evaluate(() => window.__rfs.length)).toBe(2);
+    return page;
+  };
+
+  // Stale requestFullscreen resolves before the re-entered one.
+  const orderA = await openDeferredFs();
+  await orderA.evaluate(async () => {
+    window.__rfs[0].resolve();
+    await Promise.resolve();
+    window.__rfs[1].resolve();
+  });
+  await expect.poll(() => orderA.evaluate(() => window.__calls)).toEqual(['fullscreen#0', 'fullscreen#1', 'lock:landscape']);
+  expect(await orderA.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+  await expect(orderA.locator('#btn-fullscreen')).toHaveAttribute('data-pressed', '');
+  await orderA.context().close();
+
+  // Stale requestFullscreen resolves or rejects after the re-entered one is already active.
+  for (const settle of ['resolve', 'reject']) {
+    const page = await openDeferredFs();
+    await page.evaluate(() => window.__rfs[1].resolve());
+    await expect.poll(() => page.evaluate(() => window.__calls)).toEqual(['fullscreen#0', 'fullscreen#1', 'lock:landscape']);
+    await page.evaluate((action) => window.__rfs[0][action](), settle);
+    await page.waitForTimeout(50);
+    expect(await page.evaluate(() => window.__calls)).toEqual(['fullscreen#0', 'fullscreen#1', 'lock:landscape']);
+    expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+    await expect(page.locator('#btn-fullscreen')).toHaveAttribute('data-pressed', '');
+    await page.context().close();
+  }
+
+  // Stale orientation.lock resolves or rejects after a re-entered session locks orientation.
+  for (const settle of ['resolve', 'reject']) {
+    const page = await (await browser.newContext(androidPhone)).newPage();
+    await page.addInitScript(() => {
+      window.__calls = [];
+      window.__locks = [];
+      let fs = null;
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Object.defineProperty(navigator, 'keyboard', { value: undefined, configurable: true });
+      Element.prototype.requestFullscreen = async function () {
+        window.__calls.push('fullscreen');
+        fs = this;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      document.exitFullscreen = async () => {
+        window.__calls.push('exit');
+        fs = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(screen, 'orientation', {
+        value: {
+          lock: (mode) => new Promise((resolve, reject) => {
+            window.__calls.push(`lock#${window.__locks.length}:${mode}`);
+            window.__locks.push({
+              resolve,
+              reject: () => reject(new DOMException('aborted', 'AbortError')),
+            });
+          }),
+          unlock: () => { window.__calls.push('unlock'); },
+        },
+        configurable: true,
+      });
+    });
+    await page.goto(host.url());
+    await expectVideo(page);
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect.poll(() => page.evaluate(() => window.__locks.length)).toBe(1);
+    await toolbarClick(page, 'btn-fullscreen');
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect.poll(() => page.evaluate(() => window.__locks.length)).toBe(2);
+    await page.evaluate(async (action) => {
+      window.__locks[1].resolve();
+      await Promise.resolve();
+      window.__locks[0][action]();
+    }, settle);
+    await page.waitForTimeout(50);
+    expect(await page.evaluate(() => window.__calls.filter((call) => call === 'unlock'))).toEqual([]);
+    expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+    await toolbarClick(page, 'btn-fullscreen');
+    await expect.poll(() => page.evaluate(() => window.__calls.slice(-2))).toEqual(['unlock', 'exit']);
+    await expect(page.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+    await page.context().close();
+  }
 });

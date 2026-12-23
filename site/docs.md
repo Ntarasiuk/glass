@@ -392,13 +392,13 @@ The toolbar (top right) groups its buttons: machines and displays, keyboard, sou
 - **Get files from Mac:** opens a file chooser on the Mac's screen; chosen files arrive with a Save button.
 - **Files** (the computer's owner only): browse the home folder from the viewer, with previews of images, PDFs and videos. Filter as you type, download (or drag a file onto your desktop in Chrome), upload into the folder you're in (button, or drop files and folders on it), make folders, rename (F2) and move to the Trash (Delete). Arrow keys, Enter to open, Backspace to go up.
 - **Audio:** turns Mac system audio on or off for this device. Your browser's media controls (Chrome's media hub, the iPhone or iPad lock screen, media keys) show what the computer is playing, with its artwork, and play, pause, skip and seek it there.
-- **Fullscreen** (hidden when running as a Home Screen app).
+- **Fullscreen** (hidden in a Home Screen app on iPhone and iPad). On Android it also turns the picture to landscape, unless the picture is taller than wide.
 - **… (More):** **Stats** (latency, frame rate, bitrate; Ctrl+Shift+H) for everyone, and for the computer's owner the privacy screen, restarts and the console.
 - **Hide toolbar** (last button): slides it away for an unobstructed screen; the small tab at the top brings it back. Remembered.
 
 **Display previews.** With two or more displays, a strip of small live previews of each one (and **All**) sits in the empty band below the picture whenever there's room; the one being shown is outlined, and tapping another switches to it. Without room it waits behind a small tab at the bottom. Hide it with its ⌄ button; that's remembered. Live previews of displays not being shown need macOS 14 or newer.
 
-Touch gestures: tap = click, drag = drag, long-press = right-click, two fingers = scroll, pinch = zoom.
+Touch gestures: tap = click, drag = drag, long-press = right-click, two fingers = scroll, pinch = zoom, three fingers = move the zoomed view.
 
 **Trackpad mode** (the trackpad button, in the keyboard group; on by default on phones): the screen works like a laptop trackpad. Drag to move the pointer (faster flicks go further), tap to click, two-finger tap to right-click, double-tap and hold (or press and hold) to drag, two fingers to scroll, pinch to zoom; when zoomed in, the view follows the pointer.
 

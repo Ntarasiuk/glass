@@ -27,7 +27,7 @@ const MAX_ZOOM = 5;
 const FOLLOW_MS = 420;
 const KEYBOARD_MS = 260; // the view making room for an on-screen keyboard
 const KEYBOARD_MARGIN_PX = 48; // what is typed in stays this far from the edges of what is visible
-// A two-finger gesture becomes a pinch once the finger spread changes this much.
+// Two fingers are pinching once their spread has changed this much (and at least a tap's slop).
 const PINCH_THRESHOLD = 0.08;
 const PASTE_FALLBACK_MS = 150;
 // A paste event this soon after giving up on it is for the ⌘V already sent as a keystroke.
@@ -282,7 +282,8 @@ export function attachInput({
     e.preventDefault();
   }, { passive: false });
 
-  // ---- Touch: tap = click, drag = drag, long-press = right-click, two fingers = scroll ----
+  // ---- Touch: tap = click, drag = drag, long-press = right-click, two fingers = scroll,
+  // three = move the zoomed view ----
 
   const touches = new Map(); // pointerId -> { x, y }
   let gesture; // { startX, startY, pressed, scrolling, done, pressTimer, longTimer }
@@ -329,7 +330,7 @@ export function attachInput({
       gesture.pressed = false;
       gesture.scrolling = true;
       gesture.last = centroid();
-      // Decided on first movement: pinch (zoom), pan (when zoomed) or scroll the remote.
+      // Decided on first movement: 'zoom' (a pinch), 'scroll' the remote, or 'pan' the view.
       gesture.mode = undefined;
       gesture.start = { c: centroid(), spread: spread(), zoom: { ...zoom } };
     }
@@ -381,6 +382,22 @@ export function attachInput({
   function spread() {
     const [a, b] = [...touches.values()];
     return b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
+
+  /**
+   * Whether the fingers of `g`, which were at `start` ({ c, spread }), pinch ('zoom') or
+   * swipe ('scroll'): whichever they did more, since no swipe keeps them exactly as far
+   * apart. Called before each move is counted, and only for the first of a frame: a frame
+   * reports its fingers one by one, and halfway through a swipe looks like a pinch.
+   */
+  function decideMode(g, start, e) {
+    if (g.mode || (e.timeStamp === g.frame?.t && e.pointerId !== g.frame.id)) return;
+    g.frame = { t: e.timeStamp, id: e.pointerId };
+    const c = centroid();
+    const along = Math.hypot(c.x - start.c.x, c.y - start.c.y);
+    const apart = Math.abs(spread() - start.spread);
+    if (apart > along && apart > Math.max(TAP_SLOP_PX, start.spread * PINCH_THRESHOLD)) g.mode = 'zoom';
+    else if (along >= apart && along > TAP_SLOP_PX) g.mode = 'scroll';
   }
 
   /** Scale `s` around the fingers: the point that was under `c0` ends up under `c`. */
@@ -454,18 +471,18 @@ export function attachInput({
   screens.addEventListener('pointermove', (e) => {
     if (trackpad && e.pointerType === 'touch') return tpMove(e);
     if (e.pointerType !== 'touch' || !touches.has(e.pointerId) || !gesture) return;
+    if (gesture.scrolling && touches.size >= 2) {
+      decideMode(gesture, gesture.start, e);
+      if (gesture.mode && touches.size > 2 && zoom.s > 1) gesture.mode = 'pan';
+    }
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (gesture.scrolling) {
       const c = centroid();
       const start = gesture.start;
-      if (!gesture.mode && start && touches.size >= 2) {
-        const ratio = spread() / (start.spread || 1);
-        const moved = Math.hypot(c.x - start.c.x, c.y - start.c.y) > TAP_SLOP_PX;
-        if (Math.abs(ratio - 1) > PINCH_THRESHOLD) gesture.mode = 'zoom';
-        else if (moved) gesture.mode = zoom.s > 1 ? 'zoom' : 'scroll';
-      }
       if (gesture.mode === 'zoom' && touches.size >= 2) {
         zoomTo(start.zoom.s * (spread() / (start.spread || 1)), c, start);
+      } else if (gesture.mode === 'pan') {
+        zoomTo(zoom.s, c, { c: gesture.last, zoom: { ...zoom } });
       } else if (gesture.mode === 'scroll') {
         // Natural scrolling: content follows the fingers.
         scrollBy(gesture.last.x - c.x, gesture.last.y - c.y, gesture.canvas);
@@ -490,6 +507,8 @@ export function attachInput({
     touches.delete(e.pointerId);
     // Snap back to 1× when a pinch ends just above it.
     if (touches.size === 0 && gesture?.mode === 'zoom' && zoom.s < 1.05) resetZoom();
+    // The fingers left have another centre: go on from there, without a jump.
+    if (gesture?.scrolling && touches.size > 0) gesture.last = centroid();
     if (!gesture || touches.size > 0) return;
     clearTimers();
     if (!gesture.done && !gesture.scrolling && !cancelled) {
@@ -638,15 +657,11 @@ export function attachInput({
 
   function tpMove(e) {
     if (!tp || !touches.has(e.pointerId)) return;
+    if (tp.two && touches.size >= 2) decideMode(tp.two, tp.two, e);
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (tp.two && touches.size >= 2) {
       const c = centroid();
       const two = tp.two;
-      if (!two.mode) {
-        const ratio = spread() / (two.spread || 1);
-        if (Math.abs(ratio - 1) > PINCH_THRESHOLD) two.mode = 'zoom';
-        else if (Math.hypot(c.x - two.c.x, c.y - two.c.y) > TAP_SLOP_PX) two.mode = 'scroll';
-      }
       if (two.mode === 'zoom') {
         zoomTo(two.zoom.s * (spread() / (two.spread || 1)), c, two);
       } else if (two.mode === 'scroll') {
