@@ -35,6 +35,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **Your microphone works when this device's speakers don't.** Chrome stopped it after a second if the sound output was stuck.
 - **Two fingers scroll while you're zoomed in**, with trackpad mode off too: they moved the view instead. Three fingers move it now. A quick swipe is no longer taken for a pinch, in either mode. Thanks to faga295.
 - **Lighter on phones and tablets.** The drawing layer is only over the picture while someone draws.
+- **Fullscreen on Android turns the picture to landscape**, even with the phone's rotation locked, and back when you leave it. A picture that's taller than wide stays as it is. It's in the Home Screen app too. Thanks to faga295.
 
 ### Setup and updates
 

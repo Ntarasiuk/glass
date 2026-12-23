@@ -107,6 +107,76 @@ test('keyboard capture, once turned on, is asked for again on the first tap afte
   }
 });
 
+test('cancelling a pending fullscreen or tap-restore capture does not leak fullscreen or keyboard lock', async ({ page }) => {
+  const host = await new Host().start();
+  try {
+    await page.addInitScript(() => {
+      window.__calls = [];
+      window.__rfs = [];
+      let fs = null;
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Element.prototype.requestFullscreen = function () {
+        window.__calls.push(`fullscreen#${window.__rfs.length}`);
+        const target = this;
+        return new Promise((resolve) => {
+          window.__rfs.push(() => {
+            fs = target;
+            document.dispatchEvent(new Event('fullscreenchange'));
+            resolve();
+          });
+        });
+      };
+      document.exitFullscreen = async () => {
+        window.__calls.push('exit');
+        fs = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      };
+      Object.defineProperty(navigator, 'keyboard', {
+        value: {
+          lock: async () => window.__calls.push('lock'),
+          unlock: () => window.__calls.push('unlock'),
+        },
+        configurable: true,
+      });
+    });
+
+    // Path A: cancel while pointerdown capture restore is pending.
+    await page.goto(host.url());
+    await expectVideo(page);
+    await page.evaluate(() => localStorage.setItem('glass.keyboardCapture', '1'));
+    await page.reload();
+    await expectVideo(page);
+    await page.locator('#screens [data-stream]:not(.hidden)').first().click();
+    await expect.poll(() => page.evaluate(() => window.__rfs.length)).toBe(1);
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.evaluate(() => window.__rfs[0]());
+    await expect.poll(() => page.evaluate(() => window.__calls.at(-1))).toBe('exit');
+    expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+    expect(await page.evaluate(() => localStorage.getItem('glass.keyboardCapture'))).toBe('0');
+    expect(await page.evaluate(() => window.__calls)).not.toContain('lock');
+    await expect(page.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+
+    // Path B: pointerdown while toggleFullscreen is pending does not start a second entry.
+    await page.evaluate(() => localStorage.setItem('glass.keyboardCapture', '1'));
+    await page.reload();
+    await expectVideo(page);
+    await page.keyboard.press('Control+Shift+KeyF');
+    await expect.poll(() => page.evaluate(() => window.__rfs.length)).toBe(1);
+    await page.locator('#screens [data-stream]:not(.hidden)').first().click();
+    await page.waitForTimeout(50);
+    expect(await page.evaluate(() => window.__rfs.length)).toBe(1);
+    await page.keyboard.press('Control+Shift+KeyF');
+    await page.evaluate(() => window.__rfs[0]());
+    await expect.poll(() => page.evaluate(() => window.__calls.at(-1))).toBe('exit');
+    expect(await page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+    expect(await page.evaluate(() => localStorage.getItem('glass.keyboardCapture'))).toBe('0');
+    expect(await page.evaluate(() => window.__calls)).not.toContain('lock');
+    await expect(page.locator('#btn-fullscreen')).not.toHaveAttribute('data-pressed', '');
+  } finally {
+    await host.stop();
+  }
+});
+
 test('Glass shortcuts can be turned off, so the computer gets the keys', async ({ page }) => {
   const host = await new Host().start();
   try {
