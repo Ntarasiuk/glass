@@ -194,6 +194,15 @@ pub struct RemoteView {
     _subs: Vec<Subscription>,
 }
 
+/// Frees an image that's done with. GPUI keeps every image it has drawn (decoded, and in the
+/// GPU's atlas) until it's told, even once nothing else holds it.
+fn release(image: Arc<Image>, window: &mut Window, cx: &mut App) {
+    if let Some(drawn) = image.clone().get_render_image(window, cx) {
+        cx.drop_image(drawn, Some(window));
+    }
+    image.remove_asset(cx);
+}
+
 impl RemoteView {
     fn send_token(&mut self, cx: &mut Context<Self>) {
         let token = self.token_input.read(cx).value().trim().to_string();
@@ -290,6 +299,11 @@ impl RemoteView {
             cx.on_focus(&focus, window, |this, window, cx| this.sync_capture(window, cx)),
             cx.on_blur(&focus, window, |this, window, cx| this.sync_capture(window, cx)),
             cx.observe_window_activation(window, |this, window, cx| this.sync_capture(window, cx)),
+            cx.on_release_in(window, |this, window, cx| {
+                for image in std::mem::take(&mut this.thumbs).into_values().chain(std::mem::take(&mut this.lossless_images).into_values()) {
+                    release(image, window, cx);
+                }
+            }),
             cx.subscribe_in(&chat_input, window, |this, input, ev: &FieldEvent, window, cx| {
                 if let FieldEvent::PressEnter { .. } = ev {
                     let text = input.read(cx).value().to_string();
@@ -550,7 +564,11 @@ impl RemoteView {
                 use base64::Engine;
                 for t in msg["thumbs"].as_array().into_iter().flatten() {
                     if let (Some(id), Some(png)) = (t["id"].as_u64(), t["png"].as_str().and_then(|p| base64::engine::general_purpose::STANDARD.decode(p).ok())) {
-                        self.thumbs.insert(id as u32, Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+                        let old = self.thumbs.insert(id as u32, Arc::new(Image::from_bytes(ImageFormat::Png, png)));
+                        // Two screens that look the same share one.
+                        if let Some(old) = old.filter(|o| !self.thumbs.values().any(|i| i.id == o.id)) {
+                            release(old, window, cx);
+                        }
                     }
                 }
             }
@@ -1708,7 +1726,11 @@ impl Render for RemoteView {
                 );
             }
         }
-        self.lossless_images = keep;
+        for image in std::mem::replace(&mut self.lossless_images, keep).into_values() {
+            if !self.lossless_images.values().any(|i| i.id == image.id) {
+                release(image, window, cx);
+            }
+        }
 
         // Strokes, over the pictures they were drawn on.
         if !self.strokes.is_empty() {
