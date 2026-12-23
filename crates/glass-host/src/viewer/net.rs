@@ -295,6 +295,12 @@ pub fn web_address(dns: &str, at: Option<std::net::IpAddr>) -> String {
     browser_address(&bases, at.map(|ip| (host, ip)).or_else(pinned_address), REACH_TIMEOUT)
 }
 
+/// Which of a computer's web addresses is Glass, if any answers. Blocking, briefly.
+#[cfg(target_os = "android")]
+pub fn glass_at(dns: &str) -> Result<String> {
+    Ok(fetch_config(&web_base(dns).0, None, REACH_TIMEOUT * 2, false)?.1)
+}
+
 /// When none answers in time, the last one: Glass always serves its web port, and the
 /// standard one only when it could have it (another app there answers instead).
 fn browser_address(bases: &[String], pin: Option<(String, std::net::IpAddr)>, timeout: Duration) -> String {
@@ -462,6 +468,29 @@ pub fn codecs() -> Vec<&'static str> {
     codecs
 }
 
+/// Certificate authorities, built in: Android keeps its own where only Java looks.
+#[cfg(target_os = "android")]
+fn web_roots() -> rustls::ClientConfig {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .expect("ring has TLS 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![wtransport::tls::WEBTRANSPORT_ALPN.to_vec()];
+    config
+}
+
+/// What the viewer calls itself and the device it runs on.
+const UA: &str = if cfg!(windows) {
+    "Glass app (Windows)"
+} else if cfg!(target_os = "android") {
+    "Glass app (Android)"
+} else {
+    "Glass app (macOS)"
+};
+const THIS_DEVICE: &str = if cfg!(target_os = "android") { "this device" } else { "this computer" };
+
 /// The control stream's messages, read on their own task (a read cut off halfway would lose
 /// its place in the stream).
 fn read_control(mut recv: Rx) -> mpsc::UnboundedReceiver<Value> {
@@ -509,7 +538,10 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             let builder = ClientConfig::builder().with_bind_default();
             let config = match cfg.cert_hash {
                 Some(hash) => builder.with_server_certificate_hashes([Sha256Digest::new(hash)]),
+                #[cfg(not(target_os = "android"))]
                 None => builder.with_native_certs(),
+                #[cfg(target_os = "android")]
+                None => builder.with_custom_tls(web_roots()),
             }
             .keep_alive_interval(Some(Duration::from_secs(2)))
             .max_idle_timeout(Some(Duration::from_secs(10)))?
@@ -540,7 +572,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
     let link = if pass.is_some() { None } else { target.link.clone() };
     let device = format!("Glass app on {}", crate::support::computer_name());
     // `cursor`: this Mac's own pointer is the pointer (no delay, none drawn into the video).
-    let hello = json!({ "t": "hello", "token": token, "device": device, "codecs": codecs(), "cursor": cfg!(target_os = "macos"), "acks": true, "ua": if cfg!(windows) { "Glass app (Windows)" } else { "Glass app (macOS)" }, "link": link, "pass": pass,
+    let hello = json!({ "t": "hello", "token": token, "device": device, "codecs": codecs(), "cursor": cfg!(target_os = "macos"), "acks": true, "ua": UA, "link": link, "pass": pass,
         // Nothing to show: on the same network, the person at that computer can let this one in.
         "ask": token.is_none() && link.is_none() && pass.is_none() && target.remote.is_none(),
         // From anywhere, with nothing to show: the owner's passkey can say yes to this secret.
@@ -569,10 +601,10 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
     let mut sync = ClockSync::default();
     let mut repair = tokio::time::interval(Duration::from_millis(10));
     let mut pinger = tokio::time::interval(Duration::from_secs(1));
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let mut player: Option<super::audio::Player> = None;
     let mut sound_failed = false;
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "android", windows))]
     let mut mic: Option<super::audio::Mic> = None;
 
     let mut passkey: Option<tokio::task::JoinHandle<Value>> = None;
@@ -587,9 +619,11 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
             msg = control.recv() => {
                 let Some(msg) = msg else { return Ok(End::Closed("control stream ended".into())) };
                 match msg["t"].as_str().unwrap_or_default() {
+                    #[cfg(not(target_os = "android"))]
                     "tunnel" => viewer.tunnel_msg(&msg),
                     "welcome" | "layout" => {
                         if msg["t"] == "welcome" {
+                            #[cfg(not(target_os = "android"))]
                             viewer.tunnels_lost();
                             // A token typed for this computer got in: remembered, as a browser does.
                             if let Some(t) = target.token.as_ref().filter(|_| !target.is_self) {
@@ -646,7 +680,13 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                             Some((base, _)) => base.clone(),
                             None => web_base(&target.dns).0[0].clone(),
                         };
-                        let how = if cfg!(windows) { "Windows Hello" } else { "Touch ID or your password" };
+                        let how = if cfg!(windows) {
+                            "Windows Hello"
+                        } else if cfg!(target_os = "android") {
+                            "your fingerprint, face or screen lock"
+                        } else {
+                            "Touch ID or your password"
+                        };
                         viewer.set_status(Status::Connecting(format!("Confirm with {how} to use this link's passkey…")));
                         step(&format!("passkey {}: asking", msg["mode"]));
                         // Answered on the side: the session keeps going (and alive) for as
@@ -691,7 +731,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         } else if target.remote.is_some() {
                             format!("{} needs its own sign-in the first time.", target.name)
                         } else {
-                            format!("{} didn't let this computer in. Connect from the same network and allow it there, sign in to Tailscale as the same person on both, or open a link from it.", target.name)
+                            format!("{} didn't let {THIS_DEVICE} in. Connect from the same network and allow it there, sign in to Tailscale as the same person on both, or open a link from it.", target.name)
                         }));
                     }
                     "error" => tracing::warn!("viewer: host error: {}", msg["msg"]),
@@ -739,7 +779,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         }
                     }
                     Some(kind @ (KIND_AUDIO | KIND_AUDIO_OPUS)) if !sound_failed && viewer.audio_on.load(Ordering::Relaxed) => {
-                        #[cfg(any(target_os = "macos", windows))]
+                        #[cfg(any(target_os = "macos", target_os = "android", windows))]
                         {
                             if player.is_none() {
                                 match super::audio::Player::new(viewer.volume.clone()) {
@@ -784,7 +824,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                             viewer.video_on.store(v["on"] != false, Ordering::Relaxed);
                         }
                         if v["t"] == "audio" && v["on"] == false {
-                            #[cfg(any(target_os = "macos", windows))]
+                            #[cfg(any(target_os = "macos", target_os = "android", windows))]
                             { player = None; }
                         }
                         write_json(&mut send, &v).await?;
@@ -793,7 +833,7 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         tokio::spawn(upload(conn.clone(), viewer.clone(), path, dir));
                     }
                     Some(Out::Mic(on)) => {
-                        #[cfg(any(target_os = "macos", windows))]
+                        #[cfg(any(target_os = "macos", target_os = "android", windows))]
                         {
                             mic = None;
                             if on {
@@ -804,9 +844,9 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                                 }
                             }
                         }
-                        #[cfg(any(target_os = "macos", windows))]
+                        #[cfg(any(target_os = "macos", target_os = "android", windows))]
                         let sending = on && mic.is_some();
-                        #[cfg(not(any(target_os = "macos", windows)))]
+                        #[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
                         let sending = false;
                         write_json(&mut send, &json!({ "t": "mic", "on": sending })).await?;
                     }
@@ -954,7 +994,11 @@ async fn accept_streams(conn: Conn, viewer: Arc<Viewer>) {
 
 /// Where a file from the other computer goes: this Mac's Downloads, under a name that's free.
 fn download_path(name: &str) -> PathBuf {
+    // Android: this app's own folder; the app moves it on to Downloads.
+    #[cfg(target_os = "android")]
+    let dir = crate::config_dir().join("received");
     // (`GLASS_VIEWER_DOWNLOADS`: elsewhere, for the self-test.)
+    #[cfg(not(target_os = "android"))]
     let dir = std::env::var_os("GLASS_VIEWER_DOWNLOADS")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).unwrap_or_default().join("Downloads"));
@@ -1229,7 +1273,34 @@ fn decode(slot: &mut Option<Decoding>, stream: usize, f: &super::assemble::Frame
     true
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// Android: MediaCodec, straight onto the app's Surface (`crates/glass-android/src/decode.rs`).
+/// There, not here, is the decoder: it goes when the Surface does.
+#[cfg(target_os = "android")]
+fn decode(_: &mut Option<Decoding>, stream: usize, f: &super::assemble::Frame, conn: &Conn, viewer: &Arc<Viewer>, sync: &ClockSync, clock: Instant) -> bool {
+    // A phone shows one display at a time.
+    if stream != 0 {
+        conn.send_datagram(glass_proto::frame_ack(stream as u8, f.id));
+        return true;
+    }
+    // How old it was when it got here; the decoder adds how long it took.
+    let age = sync.age_ms(f.capture_us, clock.elapsed().as_secs_f64() * 1000.0);
+    let make = || {
+        let (conn, viewer) = (conn.clone(), viewer.clone());
+        move |id: u32, waited: Duration, age: Option<f64>| {
+            conn.send_datagram(glass_proto::frame_ack_waited(0, id, waited.as_micros() as u64));
+            viewer.drawn(age.map(|a| a + waited.as_secs_f64() * 1000.0));
+        }
+    };
+    match viewer.screen.decode(f, age, make) {
+        Ok(ok) => ok,
+        Err(e) => {
+            tracing::warn!("viewer: {e:#}");
+            false
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
 fn decode(_: &mut Option<Decoding>, _: usize, _: &super::assemble::Frame, _: &Conn, _: &Arc<Viewer>, _: &ClockSync, _: Instant) -> bool {
     false
 }
@@ -1526,7 +1597,12 @@ fn screen_hz() -> Option<f64> {
     (ok.as_bool() && mode.dmDisplayFrequency > 1).then_some(mode.dmDisplayFrequency as f64)
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(target_os = "android")]
+fn screen_hz() -> Option<f64> {
+    crate::device::screen_hz()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
 fn screen_hz() -> Option<f64> {
     None
 }

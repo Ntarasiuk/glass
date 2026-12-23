@@ -68,6 +68,7 @@ And the viewer is just a web page. No app to install, no account to create.
 ### On every device
 - **Just a browser.** iPad, iPhone, Android, Mac, Windows or Linux. Nothing to install on the device in your hands.
 - **An app when you want one.** Install it from the browser or the Home Screen: full screen, a badge, a shortcut to each machine, picture in picture, the toolbar in the title bar on desktops, and it opens even when the computer is asleep.
+- **A native Android app** (new, build it from [`android/`](android/README.md)). Sign in with a passkey, see whether Tailscale is on and turn it on, tap a computer.
 - **Notifications.** When an agent needs you, someone asks to connect (allow or deny from the notification), or a message comes, even with Glass closed. Encrypted end to end (`glass notifications`).
 
 ### Helping someone
@@ -256,6 +257,7 @@ scripts/test.sh e2e                         # just the browser end-to-end suite
 ./scripts/package.sh                        # universal release tarball in dist/
 scripts/linux/build.sh [test]               # Linux x86_64 build/tests in an Arch container
 cd site && npm install && npm run dev       # site locally (wrangler dev)
+cd android && ./gradlew installDebug        # the Android app, on a connected phone
 ```
 
 `glass --test` runs the host with fakes: two 640×360 test-pattern displays, recorded input, an in-memory clipboard and `/test/*` hooks to drop or corrupt frames. It never touches your real screen, so the Playwright suite in `tests/e2e` (real Chrome) covers connection, auth, input, touch, keyboard modes, clipboard, files, audio, display layouts, loss and corruption recovery, reconnects, machine switching and updates. CI runs it on Linux; `scripts/test.sh e2e` runs it here.

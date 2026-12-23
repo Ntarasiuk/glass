@@ -167,9 +167,7 @@ fn enroll_opener(cred: &str, spki_b64: &str, mac: &[u8]) -> Option<Result<String
 static GRANTS: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
 static WAITERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-pub fn grant_hash(secret: &str) -> String {
-    b64url(digest::digest(&digest::SHA256, format!("glass-open-grant-v1\n{secret}").as_bytes()).as_ref())
-}
+pub use crate::wire::grant_hash;
 
 fn take_grant(secret: &str) -> bool {
     let hash = grant_hash(secret);

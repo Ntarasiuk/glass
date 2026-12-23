@@ -19,6 +19,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 - **Runs without systemd.** On MX Linux with SysVinit, Void, Artix and the like, `glass setup` stopped at the background service. Glass now starts with your desktop there, and starts again if it fails. Run `glass setup` in the desktop session.
 
+### Android
+
+- **A native Android app**, in [`android/`](https://github.com/Ntarasiuk/glass/tree/main/android) to build yourself for now. It finds your computers on your Wi-Fi, your tailnet and your account, signs in with a passkey, shows whether Tailscale is on and turns it on for you. Then: hardware video decoding, sound, trackpad or direct touch, pinch to zoom, a row of the keys phones lack, and copy and paste both ways.
+
 ### Every computer
 
 - **A lost packet rarely shows any more.** Each frame carries a little extra that rebuilds a lost piece at once, instead of asking the computer to send it again: scrolling over a link that loses 1% of its packets, frames late by more than 50 ms went from 15% to under 1% in our simulation. Large frames only carry it for 30 seconds after a loss. `GLASS_FEC=0` turns it off. Thanks to ddedic.

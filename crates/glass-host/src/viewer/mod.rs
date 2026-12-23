@@ -8,7 +8,7 @@
 
 pub mod annexb;
 pub mod assemble;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "android", windows))]
 mod audio;
 #[cfg(target_os = "macos")]
 pub mod capture;
@@ -45,6 +45,7 @@ pub mod prefs;
 pub mod saved;
 mod rtc;
 mod sharp;
+#[cfg(not(target_os = "android"))]
 pub mod tunnel;
 #[cfg(any(target_os = "macos", windows))]
 pub mod selftest;
@@ -60,6 +61,8 @@ use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 
 pub use net::{Target, codecs, reach, web_address};
+#[cfg(target_os = "android")]
+pub use net::glass_at;
 #[cfg(windows)]
 pub fn winmf_report() -> String {
     winmf::report()
@@ -194,7 +197,11 @@ pub struct Viewer {
     /// A change is waiting to be drawn (so a burst of frames wakes the window once).
     dirty: AtomicBool,
     last_tick: Mutex<Option<Instant>>,
+    /// Where the video goes, and its decoder.
+    #[cfg(target_os = "android")]
+    pub screen: crate::decode::Screen,
     /// Open TCP tunnels (`glass tunnel`), by id.
+    #[cfg(not(target_os = "android"))]
     tunnels: Mutex<std::collections::HashMap<u64, tunnel::Inbox>>,
 }
 
@@ -229,6 +236,9 @@ impl Viewer {
             changed: Notify::new(),
             dirty: AtomicBool::new(false),
             last_tick: Mutex::new(None),
+            #[cfg(target_os = "android")]
+            screen: Default::default(),
+            #[cfg(not(target_os = "android"))]
             tunnels: Mutex::new(Default::default()),
         }
     }
@@ -246,7 +256,7 @@ impl Viewer {
         }
     }
 
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         if !self.dirty.swap(true, Ordering::AcqRel) {
             self.changed.notify_one();
         }
@@ -268,6 +278,18 @@ impl Viewer {
         live.decoded += 1;
         drop(live);
         self.wake();
+    }
+
+    /// A frame went to the screen, this long after it was captured. (The Surface shows it by
+    /// itself: nothing to wake the app for.)
+    #[cfg(target_os = "android")]
+    fn drawn(&self, latency_ms: Option<f64>) {
+        let mut live = self.live.lock().unwrap();
+        live.frames += 1;
+        live.decoded += 1;
+        if let Some(ms) = latency_ms {
+            live.note_latency(ms);
+        }
     }
 
     /// The newest picture of a stream.
@@ -412,6 +434,7 @@ impl Session {
 
 /// `glass viewer-probe`: connects like the app's viewer, without a window, and reports what
 /// arrived: the native pipeline end to end (QUIC, reassembly, hardware decode, input).
+#[cfg(not(target_os = "android"))]
 pub async fn probe(target: &str, token: Option<String>, secs: u64, send_input: bool, save: Option<std::path::PathBuf>, sharp: bool, click: Option<(f32, f32)>, typed: Option<String>, controls: Vec<String>) -> anyhow::Result<()> {
     let session = Session::start(&tokio::runtime::Handle::current(), {
         let mut t = Target::from_url(target).unwrap_or(Target { name: target.into(), dns: target.into(), is_self: false, token: None, link: None, remote: None, typed: None, at: None });

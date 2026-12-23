@@ -90,6 +90,7 @@ mod tunnel;
 mod update;
 mod viewers;
 mod web_assets;
+mod wire;
 mod voice;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod viewer;

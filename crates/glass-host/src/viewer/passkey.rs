@@ -91,7 +91,16 @@ pub async fn confirm(reason: String) -> Result<bool> {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+/// Android's own prompt: fingerprint, face, or the screen lock.
+#[cfg(target_os = "android")]
+pub async fn confirm(reason: String) -> Result<bool> {
+    if !crate::device::confirm(reason).await {
+        bail!("not confirmed");
+    }
+    Ok(true)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "android", windows)))]
 pub async fn confirm(_: String) -> Result<bool> {
     Ok(false)
 }
@@ -151,7 +160,7 @@ async fn answer_inner(msg: &Value, origin: &str, computer: &str) -> Result<Value
             if b64url_decode(id).is_none() {
                 bail!("bad credential");
             }
-            let pkcs8 = std::fs::read(dir().join(format!("{id}.pk8"))).context("this Mac doesn't have that passkey")?;
+            let pkcs8 = std::fs::read(dir().join(format!("{id}.pk8"))).context("this device doesn't have that passkey")?;
             let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &pkcs8, &rng).map_err(|_| anyhow::anyhow!("bad key"))?;
             let verified = confirm(format!("sign in to {computer}")).await?;
             let count_path = dir().join(format!("{id}.count"));
