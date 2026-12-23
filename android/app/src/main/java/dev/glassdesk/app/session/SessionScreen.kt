@@ -156,7 +156,7 @@ fun SessionScreen(s: SessionScreenState, view: SessionView, actions: SessionActi
 private fun explanation(trackpad: Boolean) = if (trackpad) {
     "Slide a finger to move the pointer, tap to click.\nTap with two fingers to right-click.\nSlide two fingers to scroll, pinch to zoom.\nTap, then hold and slide, to drag."
 } else {
-    "Tap to click, hold to right-click, slide to drag.\nSlide two fingers to scroll, pinch to zoom."
+    "Tap to click, hold to right-click, slide to drag.\nSlide two fingers to scroll, pinch to zoom, three fingers to move the zoomed view."
 }
 
 @Composable

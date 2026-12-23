@@ -96,6 +96,33 @@ class GesturesTest {
         assertEquals(1f, view.zoom, 0f)
     }
 
+    @Test fun zoomedInTwoFingersScrollAndThreeMoveTheView() {
+        g.trackpad = false
+        view.pinch(3f, 500f, 1000f, 500f, 1000f)
+        val x = view.x
+        g.down(f(400 to 1000), now)
+        g.down(f(400 to 1000, 500 to 1000), now)
+        g.move(f(400 to 900, 500 to 900), now)
+        assertEquals(100f, scrolled, 0.01f)
+        assertEquals(x, view.x, 0f)
+        g.up(emptyList(), now)
+        g.down(f(400 to 1000), now)
+        g.down(f(400 to 1000, 500 to 1000), now)
+        g.down(f(400 to 1000, 500 to 1000, 600 to 1000), now)
+        g.move(f(460 to 1000, 560 to 1000, 660 to 1000), now)
+        assertEquals(x + 60, view.x, 0.01f)
+        assertEquals(100f, scrolled, 0.01f)
+        assertEquals(3f, view.zoom, 0f)
+    }
+
+    @Test fun aSwipeWithUnsteadyFingersIsNoPinch() {
+        g.down(f(400 to 1000), now)
+        g.down(f(400 to 1000, 500 to 1000), now)
+        g.move(f(385 to 900, 500 to 900), now)
+        assertEquals(100f, scrolled, 0.01f)
+        assertEquals(1f, view.zoom, 0f)
+    }
+
     @Test fun directTapClicksThereAndALongOneRightClicks() {
         g.trackpad = false
         tap(250, 1000)

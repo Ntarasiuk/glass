@@ -25,7 +25,8 @@ fun interface Later {
  *
  * As a trackpad: one finger moves the pointer, a tap clicks, a second tap held (or a long
  * press) drags, two fingers tap for a right click, scroll, or pinch to zoom.
- * Direct: a tap clicks there, a drag drags, a long press is a right click; two fingers as above.
+ * Direct: a tap clicks there, a drag drags, a long press is a right click; two fingers as
+ * above, and three move the zoomed view.
  */
 class Gestures(private val view: Viewport, private val out: Pointer, private val dp: Float, private val later: Later) {
     companion object {
@@ -46,7 +47,7 @@ class Gestures(private val view: Viewport, private val out: Pointer, private val
 
     data class Finger(val id: Int, val x: Float, val y: Float)
 
-    private enum class Two { Undecided, Scroll, Zoom }
+    private enum class Two { Undecided, Scroll, Zoom, Pan }
 
     var trackpad = true
         set(on) {
@@ -171,17 +172,22 @@ class Gestures(private val view: Viewport, private val out: Pointer, private val
     private fun moveTwo(fingers: List<Finger>) {
         val cx = midOf(fingers) { it.x }
         val cy = midOf(fingers) { it.y }
-        val ratio = if (spread > 0) spreadOf(fingers) / spread else 1f
+        val apart = abs(spreadOf(fingers) - spread)
         if (two == Two.Undecided) {
-            if (abs(ratio - 1) > PINCH) two = Two.Zoom
-            else if (hypot(cx - midX, cy - midY) > SLOP * dp) {
-                // Zoomed in with no pointer to follow, two fingers are how to look around.
-                two = if (!trackpad && view.zoom > 1f) Two.Zoom else Two.Scroll
-            }
+            // A pinch or a swipe: whichever they did more, since no swipe keeps fingers exactly as far apart.
+            val along = hypot(cx - midX, cy - midY)
+            if (apart > along && apart > maxOf(SLOP * dp, spread * PINCH)) two = Two.Zoom
+            else if (along >= apart && along > SLOP * dp) two = Two.Scroll
+            // With a pointer to follow, the view moves by itself.
+            if (!trackpad && two != Two.Undecided && fingers.size > 2 && view.zoom > 1f) two = Two.Pan
         }
         when (two) {
             Two.Zoom -> {
-                view.pinch(fromZoom * ratio, midX, midY, cx, cy)
+                view.pinch(fromZoom * (if (spread > 0) spreadOf(fingers) / spread else 1f), midX, midY, cx, cy)
+                out.viewChanged()
+            }
+            Two.Pan -> {
+                view.pinch(view.zoom, midX, midY, cx, cy)
                 out.viewChanged()
             }
             Two.Scroll -> out.scroll(midX - cx, midY - cy)
@@ -260,5 +266,5 @@ class Gestures(private val view: Viewport, private val out: Pointer, private val
     }
 
     private fun spreadOf(f: List<Finger>) = hypot(f[0].x - f[1].x, f[0].y - f[1].y)
-    private inline fun midOf(f: List<Finger>, of: (Finger) -> Float) = (of(f[0]) + of(f[1])) / 2
+    private inline fun midOf(f: List<Finger>, of: (Finger) -> Float) = f.fold(0f) { sum, it -> sum + of(it) } / f.size
 }
