@@ -2,6 +2,18 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## 0.26.0
+
+December 23, 2026
+
+### Mac
+
+- **Unlock a locked Mac with a passkey.** When the Mac you're viewing is locked, the viewer offers **Unlock**: Face ID, a fingerprint, Windows Hello or a PIN instead of typing the Mac's password, which Glass never has. Off until you turn it on, in … › Passkey unlock, in Settings, or with `glass unlock on`. It works in the browser and the Glass app, not yet in the Android app. Some saved passwords stay closed until you type the Mac's password, and you still need it after a restart. It's new, and tried so far only on macOS 26: [tell us](https://github.com/Ntarasiuk/glass/issues/339) how it goes. [How it works](https://glassdesk.dev/docs#unlock-a-mac-with-a-passkey). Thanks to Max (@maxfi) for the idea.
+
+### The Glass app
+
+- **Viewing a computer no longer uses more and more memory.** The app kept every display preview it had drawn: up to about 1.7 GB an hour with two busy screens.
+
 ## 0.25.1
 
 December 23, 2026
