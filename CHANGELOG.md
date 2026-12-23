@@ -21,7 +21,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Android
 
-- **A native Android app**, in [`android/`](https://github.com/Ntarasiuk/glass/tree/main/android) to build yourself for now. It finds your computers on your Wi-Fi, your tailnet and your account, signs in with a passkey, shows whether Tailscale is on and turns it on for you. Then: hardware video decoding, sound, trackpad or direct touch, pinch to zoom, a row of the keys phones lack, and copy and paste both ways.
+- **A native Android app**, in [`android/`](https://github.com/Ntarasiuk/glass/tree/main/android) to build yourself for now. It finds your computers on your Wi-Fi, your tailnet and your account, signs in with a passkey, shows whether Tailscale is on and turns it on for you. Then: hardware video decoding, sound, trackpad or direct touch, pinch to zoom, a landscape lock, a row of the keys phones lack, and copy and paste both ways.
 
 ### Every computer
 

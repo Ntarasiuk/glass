@@ -26,6 +26,11 @@ class Store(context: Context) {
         get() = prefs.getBoolean("sound", true)
         set(v) = prefs.edit { putBoolean("sound", v) }
 
+    /** Sessions stay sideways, however the phone is held. */
+    var landscape: Boolean
+        get() = prefs.getBoolean("landscape", false)
+        set(v) = prefs.edit { putBoolean("landscape", v) }
+
     /** The gestures were explained once. */
     var explained: Boolean
         get() = prefs.getBoolean("explained", false)

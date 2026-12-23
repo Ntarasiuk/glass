@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -79,6 +80,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
         view = SessionView(this, this)
         screen.trackpad = store.trackpad ?: (resources.configuration.smallestScreenWidthDp < 600)
         screen.sound = store.sound
+        turn(store.landscape)
         screen.explain = !store.explained
         view.trackpad = screen.trackpad
 
@@ -115,6 +117,12 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
             setIntent(intent)
             connect(intent)
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Folded or unfolded.
+        if ((newConfig.smallestScreenWidthDp < 600) != screen.canTurn) turn(screen.landscape)
     }
 
     override fun onStart() {
@@ -285,6 +293,14 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
 
     // ---- What's on the screen ----
 
+    /** Kept sideways (either way up) even with the phone's own rotation off, or as the phone does. */
+    private fun turn(landscape: Boolean) {
+        screen.landscape = landscape
+        // Android itself decides on tablets and unfolded phones, and there's room there anyway.
+        screen.canTurn = resources.configuration.smallestScreenWidthDp < 600
+        requestedOrientation = if (landscape && screen.canTurn) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
     private val clipboards by lazy { getSystemService(ClipboardManager::class.java) }
 
     /** A text field over there got or lost the keyboard. */
@@ -309,6 +325,10 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
             view.trackpad = on
             store.trackpad = on
             say(if (on) "Your finger moves the pointer, like on a laptop's trackpad" else "Tap things where they are")
+        },
+        landscape = { on ->
+            store.landscape = on
+            turn(on)
         },
         sound = { on ->
             screen.sound = on

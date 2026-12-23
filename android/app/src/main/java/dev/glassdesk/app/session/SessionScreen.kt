@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -35,7 +36,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Surface
@@ -52,9 +52,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
@@ -90,6 +92,9 @@ class SessionScreenState {
     var display by mutableStateOf("")
     var trackpad by mutableStateOf(true)
     var sound by mutableStateOf(true)
+    /** Kept sideways. */
+    var landscape by mutableStateOf(false)
+    var canTurn by mutableStateOf(false)
     /** The on-screen keyboard is up. */
     var keyboard by mutableStateOf(false)
     /** Modifier keys held for the next key or click. */
@@ -111,6 +116,7 @@ class SessionActions(
     val keyboard: (Boolean) -> Unit,
     val tap: (Int) -> Unit,
     val trackpad: (Boolean) -> Unit,
+    val landscape: (Boolean) -> Unit,
     val sound: (Boolean) -> Unit,
     val display: (String) -> Unit,
     val paste: () -> Unit,
@@ -221,19 +227,25 @@ private fun Controls(s: SessionScreenState, actions: SessionActions, wide: Boole
             if (!open) {
                 Control(R.drawable.ic_more, "Show the controls") { open = true }
             } else {
-                val content: @Composable () -> Unit = {
+                // Each as big as a finger, or less where a small phone hasn't room for them all.
+                val controls: @Composable (Modifier) -> Unit = { slot ->
                     if (s.canInput) {
-                        Control(R.drawable.ic_keyboard, "Keyboard") { actions.keyboard(true) }
-                        Control(if (s.trackpad) R.drawable.ic_trackpad else R.drawable.ic_touch, if (s.trackpad) "Touch the screen directly" else "Use it as a trackpad") { actions.trackpad(!s.trackpad) }
-                        Control(R.drawable.ic_paste, "Paste what you copied here") { actions.paste() }
+                        Control(R.drawable.ic_keyboard, "Keyboard", slot) { actions.keyboard(true) }
+                        Control(if (s.trackpad) R.drawable.ic_trackpad else R.drawable.ic_touch, if (s.trackpad) "Touch the screen directly" else "Use it as a trackpad", slot) { actions.trackpad(!s.trackpad) }
+                        Control(R.drawable.ic_paste, "Paste what you copied here", slot) { actions.paste() }
                     }
-                    if (s.displays.size > 1) Displays(s, actions)
-                    Control(if (s.sound) R.drawable.ic_sound else R.drawable.ic_mute, if (s.sound) "Sound off" else "Sound on") { actions.sound(!s.sound) }
-                    Control(R.drawable.ic_more, "Hide the controls") { open = false }
-                    Control(R.drawable.ic_close, "Disconnect", MaterialTheme.colorScheme.error) { actions.leave() }
+                    if (s.displays.size > 1) Displays(s, actions, slot)
+                    if (s.canTurn) {
+                        Control(R.drawable.ic_landscape, if (s.landscape) "Turn with the phone" else "Keep it sideways", slot, if (s.landscape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) {
+                            actions.landscape(!s.landscape)
+                        }
+                    }
+                    Control(if (s.sound) R.drawable.ic_sound else R.drawable.ic_mute, if (s.sound) "Sound off" else "Sound on", slot) { actions.sound(!s.sound) }
+                    Control(R.drawable.ic_more, "Hide the controls", slot) { open = false }
+                    Control(R.drawable.ic_close, "Disconnect", slot, MaterialTheme.colorScheme.error) { actions.leave() }
                 }
                 if (wide) {
-                    Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) { content() }
+                    Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) { controls(Modifier.weight(1f, fill = false)) }
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
@@ -242,7 +254,7 @@ private fun Controls(s: SessionScreenState, actions: SessionActions, wide: Boole
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(Modifier.padding(4.dp)) { content() }
+                        Row(Modifier.padding(4.dp)) { controls(Modifier.weight(1f, fill = false)) }
                     }
                 }
             }
@@ -251,13 +263,15 @@ private fun Controls(s: SessionScreenState, actions: SessionActions, wide: Boole
 }
 
 @Composable
-private fun Control(@DrawableRes icon: Int, label: String, tint: Color = MaterialTheme.colorScheme.onSurface, act: () -> Unit) =
-    IconButton(act, Modifier.size(48.dp)) { Icon(painterResource(icon), label, Modifier.size(24.dp), tint) }
+private fun Control(@DrawableRes icon: Int, label: String, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.onSurface, act: () -> Unit) =
+    Box(modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = act), Alignment.Center) {
+        Icon(painterResource(icon), label, Modifier.size(24.dp), tint)
+    }
 
 @Composable
-private fun Displays(s: SessionScreenState, actions: SessionActions) {
+private fun Displays(s: SessionScreenState, actions: SessionActions, modifier: Modifier) {
     var menu by remember { mutableStateOf(false) }
-    Box {
+    Box(modifier) {
         Control(R.drawable.ic_displays, "Displays") { menu = true }
         DropdownMenu(menu, { menu = false }) {
             for (d in s.displays) {
