@@ -56,6 +56,7 @@ macOS Screen Sharing controls one Mac from another, and its High Performance mod
 What you get on the iPad:
 - The Mac's own screen, at about 20 ms and up to 120 fps on a ProMotion iPad.
 - Touch, trackpad and keyboard with ⌘ shortcuts.
+- The lock screen: type the Mac's password, or [unlock it with a passkey](/docs#unlock-a-mac-with-a-passkey) (Face ID or Touch ID on the iPad).
 - Apple Pencil pressure and tilt as tablet input in drawing apps.
 - The Mac's audio, and your iPad's microphone on the Mac.
 - Clipboard and files in both directions.

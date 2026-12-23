@@ -101,6 +101,12 @@ pub enum ClientMsg {
     /// Install the Mac's microphone driver (BlackHole): its installer opens on the Mac's
     /// screen. Owner only.
     MicInstall,
+    /// A passkey's answer to `ServerMsg::Lock`: opens the Mac's lock screen. From anyone who
+    /// may type here; the passkey is what counts. See `crate::unlock`.
+    Unlock(glass_unlock::ticket::Ticket),
+    /// Let a passkey just made on the page `origin` unlock the Mac. The Mac's password is
+    /// asked for on its screen. Owner only.
+    UnlockSetup { origin: String, id: String, public_key: String },
     /// Control what the computer is playing: play, pause, toggle, next, previous, or seek
     /// (to `position` seconds).
     Media {
@@ -341,6 +347,9 @@ pub enum ServerMsg {
     Codec { codec: &'static str },
     Recording { on: bool, path: Option<String> },
     Privacy { on: bool },
+    /// The Mac's screen is locked and a passkey can open it: what to sign (a new one comes
+    /// every minute or so). `None`: no longer.
+    Lock { ask: Option<glass_unlock::ticket::Ask> },
     /// A text field has the keyboard (`on`) or no longer does; see `crate::text_focus`.
     TextFocus { on: bool },
     /// Sharp text in force: "4:2:2", "sharp" or "off".
@@ -477,6 +486,8 @@ pub struct Features {
     pub voice: bool,
     /// Seeing the computer's camera (`camera`): owners, where it's supported.
     pub camera: bool,
+    /// The owner can have a passkey unlock this Mac (`UnlockSetup`).
+    pub unlock: bool,
 }
 
 /// Header that follows the `STREAM_FILE` tag in either direction.

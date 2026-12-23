@@ -11,15 +11,17 @@ use gpui_kit::component::input::{Input, InputEvent as FieldEvent, InputState};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use anyhow::Context as _;
 use glass_proto::InputEvent;
+use glass_unlock::ticket::Ask;
 use serde_json::{Value, json};
 
 use super::ui::{self, I};
-use crate::viewer::{Session, Status, Stream, Target, keys};
+use crate::viewer::{Session, Status, Stream, Target, keys, passkey, unlock};
 
 /// Asks the window to close the viewer (the Disconnect button).
 pub struct Disconnect;
@@ -99,6 +101,9 @@ struct Stroke {
     updated: std::time::Instant,
 }
 
+/// How this computer checks who you are, for a passkey.
+const CONFIRMS_WITH: &str = if cfg!(windows) { "Windows Hello" } else { "Touch ID or password" };
+
 const PENS: [(&str, u32); 5] = [("#ff453a", 0xff453a), ("#ffd60a", 0xffd60a), ("#32d74b", 0x32d74b), ("#0a84ff", 0x0a84ff), ("#ffffff", 0xffffff)];
 const FADE_AFTER: Duration = Duration::from_secs(6);
 const FADE: Duration = Duration::from_secs(2);
@@ -170,6 +175,14 @@ pub struct RemoteView {
     /// What agents are asking the owner, and whether they're paused or stopped.
     asks: Vec<Value>,
     agent: Value,
+    /// The Mac's lock screen is up, and a passkey here opens it: what that signs.
+    locked: Option<Ask>,
+    /// Its notice was closed (until it's locked again).
+    locked_hidden: bool,
+    /// This computer is checking who you are: the keys stay here.
+    confirming: bool,
+    /// An unlock is on its way.
+    unlocking: bool,
     /// Drawing on the screen instead of using it.
     drawing: bool,
     pen: usize,
@@ -342,6 +355,10 @@ impl RemoteView {
             windows: Vec::new(),
             asks: Vec::new(),
             agent: Value::Null,
+            locked: None,
+            locked_hidden: false,
+            confirming: false,
+            unlocking: false,
             drawing: false,
             pen: 0,
             strokes: HashMap::new(),
@@ -475,6 +492,8 @@ impl RemoteView {
                 }
                 self.cursors.forget();
                 self.sent_viewport.clear();
+                // Said again next, if it still is.
+                (self.locked, self.unlocking) = (None, false);
                 if let Some(name) = msg["computer"].as_str().filter(|n| !n.is_empty()) {
                     window.set_window_title(&format!("{name} · Glass"));
                 }
@@ -511,7 +530,10 @@ impl RemoteView {
                 }
             }
             "notice" => super::toast(window, cx, Ok(text("msg"))),
-            "error" if msg["msg"] != "unauthorized" => super::toast(window, cx, Err(anyhow::anyhow!(text("msg")))),
+            "error" if msg["msg"] != "unauthorized" => {
+                self.unlocking = false;
+                super::toast(window, cx, Err(anyhow::anyhow!(text("msg"))));
+            }
             "_error" => super::toast(window, cx, Err(anyhow::anyhow!(text("msg")))),
             "fileSaved" => super::toast(window, cx, Ok(format!("Saved there: {}", text("path")))),
             "_file" => {
@@ -543,6 +565,17 @@ impl RemoteView {
                     crate::notify::notify(&format!("An agent on {}", self.session.target.name), &text("text"));
                 }
                 self.asks.push(msg.clone());
+            }
+            "lock" => {
+                let ask = serde_json::from_value::<Option<Ask>>(msg["ask"].clone()).ok().flatten();
+                if ask.is_none() {
+                    self.locked_hidden = false;
+                    if std::mem::take(&mut self.unlocking) {
+                        // macOS keeps those closed until the password itself is typed.
+                        super::toast(window, cx, Ok("Unlocked, except some saved passwords".into()));
+                    }
+                }
+                self.locked = ask.filter(|a| unlock::key(a).is_some());
             }
             "agentAnswered" => self.asks.retain(|a| a["id"] != msg["id"]),
             "agentStatus" => self.agent = msg["status"].clone(),
@@ -612,7 +645,7 @@ impl RemoteView {
     /// The keyboard is the other computer's while the picture has focus in the active window.
     fn sync_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Only once there's a screen to type into: until then the keys stay here (the token field).
-        let want = self.capture_on && window.is_window_active() && self.focus.is_focused(window) && self.session.viewer.status() == Status::Live;
+        let want = self.capture_on && !self.confirming && window.is_window_active() && self.focus.is_focused(window) && self.session.viewer.status() == Status::Live;
         if want && self.capture.is_none() {
             let send = self.session.input_sender();
             let this = cx.entity().downgrade();
@@ -983,6 +1016,9 @@ impl RemoteView {
         if self.host_os() == "windows" {
             top.push(SheetRow::new("Send Ctrl+Alt+Del", "Secure attention", Trail::None, send(json!({ "t": "sas" }))));
         }
+        if self.locked.is_some() {
+            top.insert(0, SheetRow::new("Unlock", CONFIRMS_WITH, Trail::None, |v, window, cx| v.unlock(window, cx)));
+        }
         groups.push((None, top));
 
         let relative = self.relative.load(Ordering::Relaxed);
@@ -1020,6 +1056,9 @@ impl RemoteView {
             let privacy = self.privacy;
             computer.push(SheetRow::new("Privacy screen", "Blanks its screen and ignores its keyboard and mouse while you're connected", Trail::Switch(privacy), send(json!({ "t": "privacy", "on": !privacy }))));
         }
+        if self.feature("unlock") {
+            computer.push(SheetRow::new("Passkey unlock…", CONFIRMS_WITH, Trail::None, |v, window, cx| v.set_up_unlock(window, cx)));
+        }
         if let Some(version) = &self.update {
             computer.push(SheetRow::new(format!("Update Glass to {version}"), "Reconnects in seconds", Trail::None, send(json!({ "t": "update" }))));
         }
@@ -1055,6 +1094,78 @@ impl RemoteView {
             ));
         }
         groups
+    }
+
+    /// Opens the Mac's lock screen with this app's passkey.
+    fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sheet = None;
+        window.focus(&self.focus, cx);
+        let Some(ask) = self.locked.clone() else { return };
+        let computer = self.name();
+        self.confirm(async move { unlock::unlock(&ask, &computer).await }, window, cx, |v, msg, window, cx| match msg {
+            Ok(msg) => {
+                (v.locked, v.unlocking) = (None, true);
+                v.session.control(msg);
+            }
+            // Changed their mind: the notice is back.
+            Err(e) if e.is::<passkey::Declined>() => {}
+            Err(e) => super::toast(window, cx, Err(e.context("Couldn't unlock"))),
+        });
+    }
+
+    /// Lets a new passkey of this app's unlock the Mac: its password is asked for there.
+    fn set_up_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sheet = None;
+        let computer = self.name();
+        let answer = window.prompt(
+            PromptLevel::Info,
+            &format!("Unlock {computer} with a passkey?"),
+            Some("Its password is still needed after a restart, and for some saved passwords."),
+            &["Save passkey", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Ok(0) {
+                return;
+            }
+            let _ = this.update_in(cx, |v, window, cx| {
+                let name = computer.clone();
+                v.confirm(async move { unlock::set_up(&name).await }, window, cx, move |v, msg, window, cx| {
+                    let said = msg.context("No passkey saved").map(|msg| {
+                        v.session.control(msg);
+                        format!("Type the password on {computer}")
+                    });
+                    super::toast(window, cx, said);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Runs `ask`, which has this computer check who you are; the keys stay here meanwhile.
+    fn confirm(
+        &mut self,
+        ask: impl Future<Output = anyhow::Result<Value>> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, anyhow::Result<Value>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if std::mem::replace(&mut self.confirming, true) {
+            return;
+        }
+        self.sync_capture(window, cx);
+        let asked = super::Store::runtime(cx).spawn(ask);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = asked.await.unwrap_or_else(|e| Err(e.into()));
+            let _ = this.update_in(cx, |v, window, cx| {
+                v.confirming = false;
+                then(v, answer, window, cx);
+                v.sync_capture(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn set_full_size(&mut self, on: bool) {
@@ -1497,6 +1608,34 @@ impl RemoteView {
         }))
     }
 
+    /// One row over the picture while the Mac is locked.
+    fn locked_notice(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        h_flex().absolute().top_3().left_0().right_0().px_3().justify_center().child(
+            h_flex()
+                .occlude()
+                .min_w_0()
+                .items_center()
+                .gap_2()
+                .pl_3()
+                .pr_1p5()
+                .py_1p5()
+                .rounded(px(10.))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_lg()
+                .child(Icon::new(I::Lock).small().flex_none().text_color(theme.muted_foreground))
+                .child(div().min_w_0().truncate().text_sm().child(format!("{} is locked", self.name())))
+                .child(Button::new("unlock").xsmall().primary().label("Unlock").on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))))
+                .child(Button::new("unlock-hide").xsmall().ghost().icon(I::X).accessibility_label("Close").on_click(cx.listener(|this, _, window, cx| {
+                    this.locked_hidden = true;
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                }))),
+        )
+    }
+
     /// The pen colours, and a way to clear what you drew.
     fn pens(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -1756,6 +1895,9 @@ impl Render for RemoteView {
         }
         if self.drawing {
             area = area.child(self.pens(cx));
+        }
+        if self.locked.is_some() && !self.locked_hidden && !self.confirming && status == Status::Live {
+            area = area.child(self.locked_notice(cx));
         }
 
         // Where the area is, for mapping the pointer and sizing the stream; and the text

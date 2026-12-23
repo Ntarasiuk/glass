@@ -38,6 +38,12 @@ its keyboard, mouse, clipboard and files. So:
   need a JSON content type, which pages elsewhere can't send without asking first.
 - **Secrets:** the token, keys and passwords are stored owner-only, and the token never
   sits in a cookie (cookies carry an HMAC of it).
+- **Unlocking a Mac with a passkey** (off until `glass unlock on`, which needs an
+  administrator's password): Glass never has the Mac's password. A root helper opens the lock
+  screen only for a passkey pinned as root, that checked who you are, over this Mac, this
+  user, this one locking of the screen and the last two minutes, once. Anyone who can use such
+  a passkey and reach the Mac through Glass can open its lock screen. The code and its limits:
+  [crates/glass-unlock](crates/glass-unlock/README.md).
 
 Out of scope: someone who controls your Tailscale account or one of your signed-in
 devices, an administrator of the computer itself, and software already running on it.

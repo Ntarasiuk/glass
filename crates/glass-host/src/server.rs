@@ -136,6 +136,8 @@ pub async fn run(
         files::clip_files::watch(shared.clipboard.clone(), shared.events.clone());
         // A plain wallpaper while viewed, and locking once everyone's left (if asked for).
         crate::unattended::watch();
+        // The lock screen, for viewers with a passkey that opens it.
+        crate::unlock::watch(shared.events.clone());
         // A Remote Desktop session that loses its client loses its screen: say so.
         #[cfg(windows)]
         crate::platform::rdp::watch(shared.events.clone());
@@ -1537,6 +1539,7 @@ async fn control(
         resume: true,
         voice: perms.owner && crate::voice::supported(),
         camera: perms.owner && crate::camera::supported(),
+        unlock: perms.owner && crate::unlock::supported(),
     };
     // Someone other than the owner is in: worth a notification on the owner's devices.
     if !perms.owner {
@@ -1625,6 +1628,11 @@ async fn control(
     }
     let local_cursor = ctx.local_cursor.clone();
     let mut events = shared.events.subscribe();
+    // Whoever may type at the lock screen may answer it with a passkey.
+    let may_unlock = perms.input && !app_only;
+    if may_unlock && let Some(locked) = crate::unlock::current() {
+        let _ = ctx.ctl_tx.send(locked);
+    }
     tokio::spawn(async move {
         loop {
             let msg = tokio::select! {
@@ -1640,6 +1648,9 @@ async fn control(
                 continue;
             }
             if matches!(msg, ServerMsg::Clipboard { .. }) && !perms.clipboard {
+                continue;
+            }
+            if matches!(msg, ServerMsg::Lock { .. }) && !may_unlock {
                 continue;
             }
             // Pointer images only to viewers that draw it (they're up to 350 KB of JSON).
@@ -1693,6 +1704,7 @@ async fn control(
             | ClientMsg::AgentAnswer { .. }
             | ClientMsg::Record { .. }
             | ClientMsg::Privacy { .. }
+            | ClientMsg::Unlock(_)
             | ClientMsg::Restart { .. }
                 if app_only =>
             {
@@ -2140,6 +2152,26 @@ async fn control(
             ClientMsg::Media { .. } if !perms.input => refuse("This link is view only."),
             ClientMsg::Media { action, position } => crate::now_playing::command(&action, position),
             ClientMsg::WatchTextFocus { on } => ctx.text_focus.set(on),
+            ClientMsg::Unlock(_) if !perms.input => refuse("This link is view only."),
+            ClientMsg::Unlock(ticket) => {
+                let (shared, tx, who) = (shared.clone(), ctx.ctl_tx.clone(), device.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = crate::unlock::unlock(shared, ticket, who).await {
+                        let _ = tx.send(ServerMsg::Error { msg: format!("Couldn't unlock: {e:#}") });
+                    }
+                });
+            }
+            ClientMsg::UnlockSetup { .. } if guest => refuse(OWNER_ONLY),
+            ClientMsg::UnlockSetup { origin, id, public_key } => {
+                let tx = ctx.ctl_tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    // The password dialog shows on this computer's screen (seen in the stream).
+                    let _ = tx.send(match crate::unlock::add(&origin, id, &public_key, crate::mic::Ask::Dialog) {
+                        Ok(msg) => ServerMsg::Notice { msg },
+                        Err(e) => ServerMsg::Error { msg: format!("Couldn't set up passkey unlock: {e:#}") },
+                    });
+                });
+            }
             ClientMsg::MicInstall if guest => refuse(OWNER_ONLY),
             ClientMsg::MicInstall => {
                 let tx = ctx.ctl_tx.clone();

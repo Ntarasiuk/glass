@@ -25,7 +25,7 @@ jobs:
         with: { targets: '${{ matrix.target }}' }
       - uses: Swatinem/rust-cache@v2
         with: { shared-key: 'release-${{ matrix.target }}' }
-      - run: cargo build --release -p glass-host --target ${{ matrix.target }}
+      - run: cargo build --release -p glass-host -p glass-unlock --target ${{ matrix.target }}
 
   linux:
     runs-on: ${{ matrix.runner }}

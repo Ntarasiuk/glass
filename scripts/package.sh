@@ -8,6 +8,7 @@
 # Layout: glass/bin/glass, glass/share/glass/web/*, and on macOS
 # glass/share/glass/GlassMicrophone.driver (native/glass-mic; `glass mic install`) and
 # glass/share/glass/libglassnowplaying.dylib (native/now-playing: what the Mac is playing)
+# glass/share/glass/glass-unlock (crates/glass-unlock; `glass unlock`)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -39,13 +40,20 @@ package_macos() {
   # CI builds the two architectures on separate runners and sets GLASS_PREBUILT.
   if [ -z "${GLASS_PREBUILT:-}" ]; then
     for target in aarch64-apple-darwin x86_64-apple-darwin; do
-      cargo build --release -p glass-host --target "$target"
+      cargo build --release -p glass-host -p glass-unlock --target "$target"
     done
   fi
   universal=$(mktemp)
   lipo -create -output "$universal" \
     target/aarch64-apple-darwin/release/glass-host \
     target/x86_64-apple-darwin/release/glass-host
+  # Unlocking with a passkey: the root helper, installed when that's turned on.
+  mkdir -p target/unlock-universal
+  unlock=target/unlock-universal/glass-unlock
+  lipo -create -output "$unlock" \
+    target/aarch64-apple-darwin/release/glass-unlock \
+    target/x86_64-apple-darwin/release/glass-unlock
+  chmod 755 "$unlock"
 
   # Glass Microphone, the audio driver a viewer's mic plays through (universal already).
   cmake -S native/glass-mic -B target/glass-mic -DCMAKE_BUILD_TYPE=Release >/dev/null
@@ -66,6 +74,9 @@ package_macos() {
     codesign -dr - "$universal" 2>&1 | grep -q 'identifier "dev.glassdesk.glass"' || { echo "signing check failed" >&2; exit 1; }
     rcodesign sign --pem-file "$key" --pem-file "$cert" "$driver" >/dev/null
     rcodesign sign --pem-file "$key" --pem-file "$cert" --binary-identifier dev.glassdesk.nowplaying "$nowplaying" >/dev/null
+    # The hardened runtime: nothing else can be loaded into the part that runs as root.
+    rcodesign sign --pem-file "$key" --pem-file "$cert" --binary-identifier dev.glassdesk.unlock --code-signature-flags runtime "$unlock" >/dev/null
+    codesign -dr - "$unlock" 2>&1 | grep -q 'identifier "dev.glassdesk.unlock"' || { echo "unlock signing check failed" >&2; exit 1; }
     codesign -dr - "$driver" 2>&1 | grep -q 'identifier "dev.glassdesk.microphone"' || { echo "driver signing check failed" >&2; exit 1; }
     echo "signed macOS binary (dev.glassdesk.glass) and Glass Microphone"
   elif [ -n "${CI:-}" ]; then
@@ -74,14 +85,14 @@ package_macos() {
   else
     echo "warning: unsigned macOS build (permissions will reset on update)" >&2
   fi
-  tarball darwin-universal "$universal" "$driver" "$nowplaying"
+  tarball darwin-universal "$universal" "$driver" "$nowplaying" "$unlock"
   # One chip's half, for the installer and updates: about half the download. Taken from the
   # signed binary: each half carries its own signature, with the same identity.
   thin=$(mktemp)
   for arch in arm64 x86_64; do
     lipo "$universal" -thin "$arch" -output "$thin"
     codesign --verify --strict "$thin" 2>/dev/null || [ -z "${CI:-}" ] || { echo "signing check failed ($arch)" >&2; exit 1; }
-    tarball "darwin-$arch" "$thin" "$driver" "$nowplaying"
+    tarball "darwin-$arch" "$thin" "$driver" "$nowplaying" "$unlock"
   done
   rm -f "$universal" "$thin"
 }

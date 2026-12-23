@@ -28,6 +28,8 @@ import { createFiles } from './files.js';
 import { createCursor } from './cursor.js';
 import { createKeyBar } from './keybar.js';
 import { createViewerKeys } from './viewer-keys.js';
+import { createUnlock } from './unlock.js';
+import { confirm } from './vendor/ui-sdk/web/alert-dialog.js';
 
 // Shortcuts iPadOS keeps for itself (no web page or app can capture them), sent as one tap.
 const CMD = K.MetaLeft;
@@ -533,6 +535,7 @@ const ui = createUI({
   onFullscreen: toggleFullscreen,
   onToggleStats: toggleStats,
   onPrivacy: (on) => control({ t: 'privacy', on }),
+  onUnlockSetup: () => unlock.setUp(),
   onSas: () => control({ t: 'sas' }),
   onRestart: (glass) => {
     restarting = glass ? 'Glass' : 'computer';
@@ -719,6 +722,8 @@ const push = createPush({
   url: `${location.origin}${location.pathname}${remoteKey ? `#r=${remoteKey}` : ''}`,
   actions: !remoteKey,
 });
+let computerName; // what the host calls itself (from welcome)
+const unlock = createUnlock({ ui, control, confirm, name: () => computerName ?? machineName(currentHost), log });
 // A struggling device asks for a smaller picture (Compute Pressure).
 let pressureScale = 1;
 
@@ -1225,6 +1230,8 @@ function onControl(msg) {
           : undefined,
       });
       ui.setPrivacyOn(false);
+      computerName = msg.name ?? msg.computer;
+      ui.setUnlockAvailable(Boolean(msg.features?.unlock) && unlock.available);
       ui.setWindowsAvailable(Boolean(msg.features?.windows));
       // Sharp text is this device's choice: ask again on every (re)connect.
       sharpMode = 'off';
@@ -1327,6 +1334,7 @@ function onControl(msg) {
       ui.toast({ text: `The microphone works on ${machineName(currentHost)} now.`, timeout: 6000, action: { label: 'Turn on', run: () => toggleMic() } });
       break;
     case 'notice':
+      unlock.onAnswer();
       ui.toast({ text: msg.msg });
       break;
     case 'push':
@@ -1369,6 +1377,9 @@ function onControl(msg) {
     case 'privacy':
       ui.setPrivacyOn(msg.on);
       log('info', `privacy screen ${msg.on ? 'on' : 'off'}`);
+      break;
+    case 'lock':
+      unlock.onLock(msg.ask);
       break;
     case 'bitrate':
       targetMbps = msg.bps / 1e6;
@@ -1440,6 +1451,7 @@ function onControl(msg) {
       if (msg.msg.startsWith("Couldn't fit") && resolutionMode.startsWith('fit:')) setResolution('auto');
       // The camera couldn't start: nothing is coming to its window.
       if (cameraOn && /camera/i.test(msg.msg)) ui.setCameraOn((cameraOn = false));
+      unlock.onAnswer();
       if (msg.msg !== 'unauthorized') ui.toast({ text: msg.msg, kind: 'error', timeout: 6000 });
       log('error', `host: ${msg.msg}`);
       break;
@@ -1539,6 +1551,7 @@ function onConnectionStatus(text) {
     cancelStart();
     thumbs.setConnected(false);
     device.setConnected(false);
+    unlock.reset();
   }
   const name = machineName(currentHost);
   // Restarting: the connection drops and retries for a while; that's expected.

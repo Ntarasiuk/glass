@@ -966,6 +966,7 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
             "/test/pause",
             post(|Query(q): Query<PauseQuery>| async move { PAUSED.store(q.on, Ordering::Relaxed) }),
         )
+        .route("/test/locked", post(|Query(q): Query<PauseQuery>| async move { crate::unlock::fake::lock(q.on) }))
         .route("/test/corrupt", post(|| async { CORRUPT_NEXT.store(true, Ordering::Relaxed) }))
         .route(
             "/test/slow-files",

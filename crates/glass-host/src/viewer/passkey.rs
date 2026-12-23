@@ -6,6 +6,8 @@
 //! The host checks what WebAuthn's browsers send (see `crate::passkey`): clientDataJSON
 //! with the challenge and an https origin, the public key as SPKI (create), and an ES256
 //! signature over authenticatorData ‖ SHA-256(clientDataJSON) (get).
+//!
+//! A passkey made here can also open a Mac's lock screen (`super::unlock`).
 
 use std::path::PathBuf;
 
@@ -36,6 +38,18 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The person said no, or couldn't show it's them.
+#[derive(Debug)]
+pub struct Declined;
+
+impl std::fmt::Display for Declined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("not confirmed")
+    }
+}
+
+impl std::error::Error for Declined {}
+
 /// Asks the person at this Mac to confirm (Touch ID, or the login password).
 #[cfg(target_os = "macos")]
 pub async fn confirm(reason: String) -> Result<bool> {
@@ -55,7 +69,7 @@ pub async fn confirm(reason: String) -> Result<bool> {
         ctx.evaluatePolicy_localizedReason_reply(LAPolicy::DeviceOwnerAuthentication, &NSString::from_str(&reason), &reply);
     }
     if !rx.await.unwrap_or(false) {
-        bail!("not confirmed");
+        return Err(Declined.into());
     }
     Ok(true)
 }
@@ -87,7 +101,7 @@ pub async fn confirm(reason: String) -> Result<bool> {
     match result {
         R::Verified => Ok(true),
         R::DeviceNotPresent | R::NotConfiguredForUser | R::DisabledByPolicy => Ok(false),
-        _ => bail!("not confirmed"),
+        _ => Err(Declined.into()),
     }
 }
 
@@ -95,7 +109,7 @@ pub async fn confirm(reason: String) -> Result<bool> {
 #[cfg(target_os = "android")]
 pub async fn confirm(reason: String) -> Result<bool> {
     if !crate::device::confirm(reason).await {
-        bail!("not confirmed");
+        return Err(Declined.into());
     }
     Ok(true)
 }
@@ -126,59 +140,104 @@ pub async fn answer(msg: &Value, origin: &str, computer: &str) -> Value {
     }
 }
 
+/// One of this app's passkeys.
+pub(super) struct Key {
+    pub(super) id: String,
+    pair: EcdsaKeyPair,
+}
+
+impl Key {
+    /// A new one, and its private key (PKCS#8), not kept yet.
+    pub(super) fn generate() -> Result<(Self, Vec<u8>)> {
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &SystemRandom::new()).map_err(|_| anyhow::anyhow!("couldn't make a key"))?;
+        let mut id = [0u8; 16];
+        crate::control::getrandom(&mut id)?;
+        Ok((Self::from_pkcs8(b64url(&id), pkcs8.as_ref())?, pkcs8.as_ref().to_vec()))
+    }
+
+    fn from_pkcs8(id: String, pkcs8: &[u8]) -> Result<Self> {
+        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &SystemRandom::new()).map_err(|_| anyhow::anyhow!("bad key"))?;
+        Ok(Self { id, pair })
+    }
+
+    /// A new one, kept in the config folder.
+    pub(super) fn make() -> Result<Self> {
+        let (key, pkcs8) = Self::generate()?;
+        write_private(&key.path("pk8"), &pkcs8)?;
+        write_private(&key.path("count"), b"0")?;
+        Ok(key)
+    }
+
+    /// One made earlier. Only an id this app made (no paths).
+    pub(super) fn open(id: &str) -> Result<Self> {
+        if b64url_decode(id).is_none() {
+            bail!("bad credential");
+        }
+        let pkcs8 = std::fs::read(dir().join(format!("{id}.pk8"))).context("this device doesn't have that passkey")?;
+        Self::from_pkcs8(id.into(), &pkcs8)
+    }
+
+    fn path(&self, ext: &str) -> PathBuf {
+        dir().join(format!("{}.{ext}", self.id))
+    }
+
+    /// The public key as SPKI (base64url).
+    pub(super) fn public(&self) -> String {
+        b64url(&[&P256_SPKI_PREFIX, self.pair.public_key().as_ref()].concat())
+    }
+
+    /// Counts this use of the key.
+    pub(super) fn count(&self) -> Result<u32> {
+        let path = self.path("count");
+        let counter = std::fs::read_to_string(&path).ok().and_then(|c| c.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
+        write_private(&path, counter.to_string().as_bytes())?;
+        Ok(counter)
+    }
+
+    /// Signs in at `origin`. The person was asked first; `verified`: and shown to be them.
+    pub(super) fn sign(&self, challenge: &str, origin: &str, counter: u32, verified: bool) -> Result<Value> {
+        let auth = authenticator_data(rp_id(origin), counter, verified);
+        let cd = client_data("webauthn.get", challenge, origin);
+        let signed = [&auth[..], ring::digest::digest(&ring::digest::SHA256, &cd).as_ref()].concat();
+        let sig = self.pair.sign(&SystemRandom::new(), &signed).map_err(|_| anyhow::anyhow!("signing failed"))?;
+        Ok(json!({
+            "id": self.id,
+            "client_data": b64url(&cd),
+            "authenticator_data": b64url(&auth),
+            "signature": b64url(sig.as_ref()),
+        }))
+    }
+}
+
+pub(super) fn rp_id(origin: &str) -> &str {
+    origin.split_once("://").map_or(origin, |(_, r)| r).split([':', '/']).next().unwrap_or_default()
+}
+
 async fn answer_inner(msg: &Value, origin: &str, computer: &str) -> Result<Value> {
     // A test host on localhost (the only plain-http origin a host accepts, in test mode).
     let test = origin.starts_with("http://localhost");
     let confirm = |reason: String| async move { if test { Ok(true) } else { confirm(reason).await } };
     let challenge = msg["challenge"].as_str().context("no challenge")?;
-    let rp_id = origin.split_once("://").map_or(origin, |(_, r)| r).split([':', '/']).next().unwrap_or_default().to_string();
-    let rng = SystemRandom::new();
     match msg["mode"].as_str() {
         Some("create") => {
             confirm(format!("make a passkey for {computer}")).await?;
-            let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).map_err(|_| anyhow::anyhow!("couldn't make a key"))?;
-            let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).map_err(|_| anyhow::anyhow!("bad key"))?;
-            let mut id = [0u8; 16];
-            crate::control::getrandom(&mut id)?;
-            let id = b64url(&id);
-            write_private(&dir().join(format!("{id}.pk8")), pkcs8.as_ref())?;
-            write_private(&dir().join(format!("{id}.count")), b"0")?;
-            let mut spki = P256_SPKI_PREFIX.to_vec();
-            spki.extend_from_slice(pair.public_key().as_ref());
+            let key = Key::make()?;
             Ok(json!({
                 "t": "passkey",
                 "mode": "create",
-                "id": id,
+                "id": key.id,
                 "client_data": b64url(&client_data("webauthn.create", challenge, origin)),
-                "public_key": b64url(&spki),
+                "public_key": key.public(),
                 "algorithm": -7,
             }))
         }
         Some("get") => {
-            let id = msg["credential"].as_str().context("no credential")?;
-            // Only an id this app made (no paths).
-            if b64url_decode(id).is_none() {
-                bail!("bad credential");
-            }
-            let pkcs8 = std::fs::read(dir().join(format!("{id}.pk8"))).context("this device doesn't have that passkey")?;
-            let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &pkcs8, &rng).map_err(|_| anyhow::anyhow!("bad key"))?;
+            let key = Key::open(msg["credential"].as_str().context("no credential")?)?;
             let verified = confirm(format!("sign in to {computer}")).await?;
-            let count_path = dir().join(format!("{id}.count"));
-            let counter = std::fs::read_to_string(&count_path).ok().and_then(|c| c.trim().parse::<u32>().ok()).unwrap_or(0) + 1;
-            write_private(&count_path, counter.to_string().as_bytes())?;
-            let auth = authenticator_data(&rp_id, counter, verified);
-            let cd = client_data("webauthn.get", challenge, origin);
-            let mut signed = auth.clone();
-            signed.extend_from_slice(ring::digest::digest(&ring::digest::SHA256, &cd).as_ref());
-            let sig = pair.sign(&rng, &signed).map_err(|_| anyhow::anyhow!("signing failed"))?;
-            Ok(json!({
-                "t": "passkey",
-                "mode": "get",
-                "id": id,
-                "client_data": b64url(&cd),
-                "authenticator_data": b64url(&auth),
-                "signature": b64url(sig.as_ref()),
-            }))
+            let mut answer = key.sign(challenge, origin, key.count()?, verified)?;
+            answer["t"] = "passkey".into();
+            answer["mode"] = "get".into();
+            Ok(answer)
         }
         _ => bail!("unknown passkey request"),
     }

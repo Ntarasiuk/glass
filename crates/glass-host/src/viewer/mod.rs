@@ -41,6 +41,8 @@ pub mod sys {
     pub use super::win::*;
 }
 pub mod passkey;
+#[cfg(any(target_os = "macos", windows))]
+pub mod unlock;
 pub mod prefs;
 pub mod saved;
 mod rtc;
