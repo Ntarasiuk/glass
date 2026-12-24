@@ -2,7 +2,15 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
-## Unreleased
+## 0.27.1
+
+December 24, 2026
+
+### Calls
+
+- **On an iPhone or iPad, you can hear the person at the computer.** iOS turned the computer's sound down to almost nothing while your microphone was on.
+- **You can see when a call is on.** The viewer and the Glass app show a bar with how long it's been and **Hang up**. A Mac shows its own at the top of its screen, with who's calling; you don't see that one in the picture.
+- **If the computer's microphone is blocked or silent, Glass says why,** and it starts once it's allowed.
 
 ### Android app
 
@@ -16,16 +24,6 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 - **Clicks land on the display you see.** If a different display became the main one while nobody was viewing, clicks and scrolling could still go to the old one.
 
 Thanks to faga295 (@faga295) for trying the Android app and reporting these.
-
-## 0.27.1
-
-December 24, 2026
-
-### Calls
-
-- **On an iPhone or iPad, you can hear the person at the computer.** iOS turned the computer's sound down to almost nothing while your microphone was on.
-- **You can see when a call is on.** The viewer and the Glass app show a bar with how long it's been and **Hang up**. A Mac shows its own at the top of its screen, with who's calling; you don't see that one in the picture.
-- **If the computer's microphone is blocked or silent, Glass says why,** and it starts once it's allowed.
 
 ## 0.27.0
 
