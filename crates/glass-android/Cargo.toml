@@ -17,7 +17,7 @@ bytes = "1.12.1"
 # The computer's sound (AAudio).
 cpal = "0.18"
 futures-util = "0.3.34"
-glass-proto = { version = "0.27.0", path = "../glass-proto" }
+glass-proto = { version = "0.27.1", path = "../glass-proto" }
 jni = "0.21"
 ndk = { version = "0.9", features = ["media", "api-level-28"] }
 # cpal finds the audio devices through the app's context.
