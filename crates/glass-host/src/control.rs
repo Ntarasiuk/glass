@@ -103,10 +103,9 @@ pub enum ClientMsg {
     MicInstall,
     /// A passkey's answer to `ServerMsg::Lock`: opens the Mac's lock screen. From anyone who
     /// may type here; the passkey is what counts. See `crate::unlock`.
-    Unlock(glass_unlock::ticket::Ticket),
-    /// Let a passkey just made on the page `origin` unlock the Mac. The Mac's password is
-    /// asked for on its screen. Owner only.
-    UnlockSetup { origin: String, id: String, public_key: String },
+    Unlock(crate::unlock::passkey::Answer),
+    /// Let a passkey just made unlock the Mac, keeping the Mac's password for it. Owner only.
+    UnlockSetup(crate::unlock::passkey::NewPasskey),
     /// Control what the computer is playing: play, pause, toggle, next, previous, or seek
     /// (to `position` seconds).
     Media {
@@ -348,8 +347,10 @@ pub enum ServerMsg {
     Recording { on: bool, path: Option<String> },
     Privacy { on: bool },
     /// The Mac's screen is locked and a passkey can open it: what to sign (a new one comes
-    /// every minute or so). `None`: no longer.
-    Lock { ask: Option<glass_unlock::ticket::Ask> },
+    /// after each try). `None`: no longer.
+    Lock { ask: Option<crate::unlock::passkey::Ask> },
+    /// The answer to `ClientMsg::UnlockSetup`: it's on, or that wasn't the Mac's password.
+    UnlockSetup { on: bool },
     /// A text field has the keyboard (`on`) or no longer does; see `crate::text_focus`.
     TextFocus { on: bool },
     /// Sharp text in force: "4:2:2", "sharp" or "off".

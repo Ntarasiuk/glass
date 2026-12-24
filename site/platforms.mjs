@@ -36,7 +36,7 @@ export const HOST_PAGES = [
       ['The Glass app', 'In Applications and the menu bar: who’s connected, links with QR codes, machines, history, agents and settings.'],
     ],
     notes: [
-      'Glass runs as your user (a LaunchAgent), never as root. Two exceptions you can opt into: <b>Stay awake with the lid closed</b> installs a sudoers rule that can only run <code>pmset -a disablesleep 0|1</code>, and <b>Passkey unlock</b> installs a small helper that can only open the lock screen for passkeys you added.',
+      'Glass runs as your user (a LaunchAgent), never as root. The one exception you can opt into: <b>Stay awake with the lid closed</b> installs a sudoers rule that can only run <code>pmset -a disablesleep 0|1</code>.',
       'FileVault still needs one local login after a restart.',
     ],
     faq: [

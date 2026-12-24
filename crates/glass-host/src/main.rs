@@ -492,11 +492,10 @@ enum Command {
         action: String,
     },
     /// Open this Mac's lock screen from your devices with a passkey (Face ID, a fingerprint or
-    /// a PIN): status, on for your glassdesk.dev account's passkeys, or off. For a device that
-    /// opens Glass another way, use its viewer's ⋯ menu.
+    /// a PIN): status, or off. Turn it on from each device, in its viewer's … menu.
     #[cfg(target_os = "macos")]
     Unlock {
-        #[arg(value_parser = ["status", "on", "off"], default_value = "status")]
+        #[arg(value_parser = ["status", "off"], default_value = "status")]
         action: String,
     },
     /// Devices that get notifications (turned on in each device's viewer): list, test, or
@@ -1297,11 +1296,13 @@ async fn async_main(args: Args) -> Result<()> {
         #[cfg(target_os = "macos")]
         Some(Command::Unlock { action }) => {
             match action.as_str() {
-                "on" => println!("{}", unlock::add_account(mic::Ask::Terminal)?),
-                "off" => println!("{}", unlock::off(mic::Ask::Terminal)?),
+                "off" => {
+                    unlock::off()?;
+                    println!("Passkey unlock is off, and the saved password is gone.");
+                }
                 _ => match unlock::passkeys() {
-                    0 => println!("Off. Turn it on: glass unlock on"),
-                    n => println!("On, for {n} passkey{}. Some saved passwords still need the Mac's password.", if n == 1 { "" } else { "s" }),
+                    0 => println!("Off. Turn it on from the device you'll unlock with: open this Mac there, then … › Passkey unlock."),
+                    n => println!("On, for {n} passkey{}. Turn it off: glass unlock off", if n == 1 { "" } else { "s" }),
                 },
             }
             Ok(())
@@ -1463,11 +1464,7 @@ async fn async_main(args: Args) -> Result<()> {
             }
             // Nothing of Glass's stays in the way the lock screen opens.
             #[cfg(target_os = "macos")]
-            if unlock::passkeys() > 0
-                && let Err(e) = unlock::off(mic::Ask::Terminal)
-            {
-                eprintln!("Passkey unlock is still on ({e:#}). Turn it off: sudo {} uninstall", glass_unlock::HELPER);
-            }
+            unlock::off()?;
             agent::uninstall()?;
             #[cfg(windows)]
             if *everything {

@@ -257,22 +257,17 @@ impl GlassApp {
             connected.push(ui::row(
                 "Passkey unlock",
                 match passkeys {
-                    0 if snap.openers == 0 => "Add this Mac to your account first.".into(),
-                    0 => "Opens the lock screen, except for some saved passwords.".into(),
-                    n => format!("On for {n} passkey{}. Some saved passwords stay closed.", if n == 1 { "" } else { "s" }),
+                    0 => "Off. Turn it on from the device you’ll unlock with: … › Passkey unlock.".into(),
+                    n => format!("On for {n} passkey{}.", if n == 1 { "" } else { "s" }),
                 },
-                match passkeys {
-                    0 => Button::new("unlock-on")
+                if passkeys == 0 {
+                    div().into_any_element()
+                } else {
+                    Button::new("unlock-off")
                         .small()
-                        .label("Turn on…")
-                        .disabled(snap.openers == 0)
-                        .on_click(|_, window, cx| act(window, cx, || crate::unlock::add_account(crate::mic::Ask::Dialog)))
-                        .into_any_element(),
-                    _ => Button::new("unlock-off")
-                        .small()
-                        .label("Turn off…")
-                        .on_click(|_, window, cx| act(window, cx, || crate::unlock::off(crate::mic::Ask::Dialog)))
-                        .into_any_element(),
+                        .label("Turn off")
+                        .on_click(|_, window, cx| act(window, cx, || crate::unlock::off().map(|()| "Passkey unlock is off".into())))
+                        .into_any_element()
                 },
                 cx,
             ));

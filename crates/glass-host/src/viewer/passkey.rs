@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
+use ring::hmac;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
 use serde_json::{Value, json};
@@ -144,6 +145,7 @@ pub async fn answer(msg: &Value, origin: &str, computer: &str) -> Value {
 pub(super) struct Key {
     pub(super) id: String,
     pair: EcdsaKeyPair,
+    secrets: hmac::Key,
 }
 
 impl Key {
@@ -157,7 +159,7 @@ impl Key {
 
     fn from_pkcs8(id: String, pkcs8: &[u8]) -> Result<Self> {
         let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8, &SystemRandom::new()).map_err(|_| anyhow::anyhow!("bad key"))?;
-        Ok(Self { id, pair })
+        Ok(Self { id, pair, secrets: hmac::Key::new(hmac::HMAC_SHA256, pkcs8) })
     }
 
     /// A new one, kept in the config folder.
@@ -184,6 +186,11 @@ impl Key {
     /// The public key as SPKI (base64url).
     pub(super) fn public(&self) -> String {
         b64url(&[&P256_SPKI_PREFIX, self.pair.public_key().as_ref()].concat())
+    }
+
+    /// A secret only this key makes, always the same for the same `use_for` (WebAuthn's `prf`).
+    pub(super) fn secret(&self, use_for: &str) -> String {
+        b64url(hmac::sign(&self.secrets, use_for.as_bytes()).as_ref())
     }
 
     /// Counts this use of the key.

@@ -1,61 +1,110 @@
 //! Unlocking this Mac's lock screen from a viewer, with a passkey (`glass unlock`).
 //!
-//! While someone's viewing and the screen is locked, viewers that may type here get what a
-//! passkey must sign (`ServerMsg::Lock`) and send back its answer (`ClientMsg::Unlock`). The
-//! passkey is what counts, not who the viewer is: only ones the owner pinned with the Mac's
-//! password work. crates/glass-unlock has the rest: every check, and the root helper that
-//! opens the screen without Glass ever having the Mac's password.
+//! The owner makes a passkey in a viewer and types the Mac's password once. It's kept here
+//! encrypted under a secret only that passkey can make ([`passkey`]), so Glass can't read it
+//! until the person unlocks. While someone's viewing and the screen is locked, viewers that
+//! may type here get a challenge (`ServerMsg::Lock`); the passkey's answer
+//! (`ClientMsg::Unlock`) brings the secret, and the password is entered at the lock screen
+//! ([`mac`]) as if typed. So macOS opens the keychain and the rest as it always does.
+//!
+//! It was tried without the password first: a root helper that had macOS's rules
+//! (`system.login.screensaver`) say yes. The screen opens, but the keychain and the keys kept
+//! for an unlocked Mac stay closed until the password is typed.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
-use glass_unlock::ticket::{Ask, Locked, Pin, Ticket, b64, key_from_spki};
+use anyhow::{Context, Result, bail, ensure};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 use crate::control::ServerMsg;
-use crate::mic::Ask as Password;
 use crate::server::Shared;
+
+#[cfg(target_os = "macos")]
+mod mac;
+pub mod passkey;
+
+use passkey::{Answer, Ask, AskPasskey, NewPasskey, Passkey};
 
 /// How often to look whether the screen is locked, while someone's viewing.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
-/// What a passkey signs is good for two minutes: viewers get a new one well before.
-const ASK_AGAIN: Duration = Duration::from_secs(50);
 
-/// What viewers were last told, and about which locking of the screen.
-struct Told {
-    locked: Locked,
-    ask: Option<Ask>,
-    at: Instant,
+/// One locking of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Locked {
+    /// When it locked (Unix time).
+    pub since: u64,
 }
 
-static TOLD: Mutex<Option<Told>> = Mutex::new(None);
+/// What viewers were last told, and about which locking of the screen.
+static TOLD: Mutex<Option<(Locked, Ask)>> = Mutex::new(None);
 /// One unlock at a time.
 static UNLOCKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Can passkeys be set up here?
 pub fn supported() -> bool {
-    crate::testmode::enabled() || os::program().is_some()
+    crate::testmode::enabled() || cfg!(target_os = "macos")
 }
 
-/// How many passkeys can unlock this Mac for this user.
-pub fn passkeys() -> usize {
-    os::pins().unwrap_or_else(|e| {
-        warn!("unlock: {e:#}");
-        0
+// ---- The passkeys, each with the password as only it can open ----
+
+fn file() -> PathBuf {
+    crate::config_dir().join("unlock.json")
+}
+
+fn load() -> Vec<Passkey> {
+    let Ok(bytes) = std::fs::read(file()) else { return vec![] };
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+        warn!("{}: {e}", file().display());
+        vec![]
     })
 }
 
+/// How many passkeys can unlock this Mac.
+pub fn passkeys() -> usize {
+    load().len()
+}
+
+/// Forgets every passkey, and the password with them.
+pub fn off() -> Result<()> {
+    match std::fs::remove_file(file()) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).context("couldn't turn off passkey unlock"),
+        _ => Ok(()),
+    }
+}
+
+/// Lets a passkey a viewer just made unlock this Mac. False if that isn't its password.
+pub fn add(new: &NewPasskey) -> Result<bool> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let made = Passkey::new(new)?;
+    if !os::is_password(&new.password)? {
+        // No faster to guess at than the lock screen.
+        std::thread::sleep(Duration::from_secs(1));
+        return Ok(false);
+    }
+    let mut all = load();
+    all.retain(|p| p.id != made.id);
+    all.push(made);
+    crate::settings::write_private(&file(), &serde_json::to_vec_pretty(&all)?)?;
+    if let Some(shared) = crate::server::shared() {
+        look(&shared.events, false);
+    }
+    Ok(true)
+}
+
+// ---- The lock screen, and viewers ----
+
 /// What a viewer that just joined should know: the screen is locked, and what to sign.
 pub fn current() -> Option<ServerMsg> {
-    let ask = TOLD.lock().unwrap().as_ref()?.ask.clone()?;
-    Some(ServerMsg::Lock { ask: Some(ask) })
+    TOLD.lock().unwrap().as_ref().map(|(_, ask)| ServerMsg::Lock { ask: Some(ask.clone()) })
 }
 
 /// Tells viewers when the screen locks and unlocks, while there are any.
 pub fn watch(events: broadcast::Sender<ServerMsg>) {
-    if !crate::testmode::enabled() && !cfg!(target_os = "macos") {
+    if !supported() {
         return;
     }
     tokio::spawn(async move {
@@ -82,35 +131,34 @@ fn look(events: &broadcast::Sender<ServerMsg>, again: bool) {
         None
     });
     let mut told = TOLD.lock().unwrap();
-    let Some(locked) = locked else {
-        if told.take().is_some_and(|t| t.ask.is_some()) {
-            let _ = events.send(ServerMsg::Lock { ask: None });
-        }
-        return;
-    };
-    let same = told.as_ref().is_some_and(|t| t.locked == locked);
-    if same && !again && told.as_ref().is_some_and(|t| t.at.elapsed() < ASK_AGAIN) {
-        return;
-    }
-    let ask = os::ask().unwrap_or_else(|e| {
-        if !same {
-            warn!("the screen is locked, and a passkey can't unlock it: {e:#}");
-        }
-        None
+    let now = locked.and_then(|lock| {
+        let passkeys: Vec<_> = load().into_iter().map(|p| AskPasskey { origin: p.origin, id: p.id }).collect();
+        let challenge = match &*told {
+            _ if passkeys.is_empty() => return None,
+            Some((l, ask)) if *l == lock => ask.challenge.clone(),
+            _ => challenge()?,
+        };
+        Some((lock, Ask { challenge, passkeys }))
     });
-    if ask.is_some() || told.as_ref().is_some_and(|t| t.ask.is_some()) {
-        let _ = events.send(ServerMsg::Lock { ask: ask.clone() });
+    if again || now != *told {
+        let _ = events.send(ServerMsg::Lock { ask: now.as_ref().map(|(_, ask)| ask.clone()) });
     }
-    *told = Some(Told { locked, ask, at: Instant::now() });
+    *told = now;
+}
+
+fn challenge() -> Option<String> {
+    let mut bytes = [0u8; 32];
+    crate::control::getrandom(&mut bytes).ok()?;
+    Some(crate::remote::b64url(&bytes))
 }
 
 /// Unlocks the screen with a passkey's answer. Either way viewers hear how it stands.
-pub async fn unlock(shared: Arc<Shared>, ticket: Ticket, who: String) -> Result<()> {
+pub async fn unlock(shared: Arc<Shared>, answer: Answer, who: String) -> Result<()> {
     let _one = UNLOCKING.try_lock().context("already unlocking")?;
     tokio::task::spawn_blocking(move || {
-        let done = os::open(&shared, &ticket);
+        let done = open(&shared, &answer);
         match &done {
-            Ok(()) => info!("{who} unlocked the screen with passkey {}", ticket.id),
+            Ok(()) => info!("{who} unlocked the screen with passkey {}", answer.id),
             Err(e) => warn!("{who} couldn't unlock the screen with a passkey: {e:#}"),
         }
         look(&shared.events, true);
@@ -119,185 +167,94 @@ pub async fn unlock(shared: Arc<Shared>, ticket: Ticket, who: String) -> Result<
     .await?
 }
 
-/// Lets a passkey a viewer just made unlock this Mac (its answer to `create`).
-pub fn add(origin: &str, id: String, public_key: &str, password: Password) -> Result<String> {
-    let origin = origin.trim_end_matches('/');
-    let host = origin.split("://").nth(1).unwrap_or_default();
-    let rp_id = host.split(':').next().unwrap_or_default();
-    pin(vec![Pin { uid: os::uid(), cred: id, key: key_from_spki(public_key)?, rp_id: rp_id.into(), origin: origin.into() }], password)
-}
-
-/// Lets the passkeys that open this computer from the owner's account unlock it too.
-pub fn add_account(password: Password) -> Result<String> {
-    let pins = crate::actions::opener_pins(os::uid());
-    ensure!(!pins.is_empty(), "add this Mac to your account first: glass account add");
-    pin(pins, password)
-}
-
-fn pin(pins: Vec<Pin>, password: Password) -> Result<String> {
-    pins.iter().try_for_each(Pin::check)?;
-    let list = b64(&serde_json::to_vec(&pins)?);
-    os::as_root(&["setup", &list], password, "turn on passkey unlock")?;
-    if let Some(shared) = crate::server::shared() {
-        look(&shared.events, true);
+fn open(shared: &Shared, answer: &Answer) -> Result<()> {
+    let (lock, asked) = {
+        let mut told = TOLD.lock().unwrap();
+        let (lock, ask) = told.as_mut().context("the screen isn't locked")?;
+        // Good for one try: the next needs another answer.
+        let next = challenge().context("no randomness")?;
+        (*lock, std::mem::replace(&mut ask.challenge, next))
+    };
+    let passkeys = load();
+    let passkey = passkeys.iter().find(|p| p.id == answer.id).context("that passkey isn't set up here")?;
+    passkey.check(answer, &asked)?;
+    let password = passkey.password(&answer.secret)?;
+    // Asked first, so a password that changed is never tried at the lock screen.
+    if !os::is_password(&password)? {
+        off()?;
+        bail!("this Mac's password changed. Set up passkey unlock again");
     }
-    Ok("Passkey unlock is on.".into())
+    // Nothing a viewer is holding down goes with it.
+    shared.injector.lock().unwrap().release_all();
+    ensure!(os::locked()? == Some(lock), "the screen isn't locked any more");
+    os::enter(&password, lock)
 }
 
-/// No passkey unlocks this Mac for this user any more.
-pub fn off(password: Password) -> Result<String> {
-    if passkeys() == 0 {
-        return Ok("Passkey unlock is already off.".into());
-    }
-    os::as_root(&["off", &os::uid().to_string()], password, "turn off passkey unlock")?;
-    Ok("Passkey unlock is off.".into())
-}
-
-/// The real thing on a Mac; in test mode, a pretend one that makes the same checks.
+/// The real thing on a Mac; in test mode, a pretend one.
 mod os {
-    use std::path::PathBuf;
-
     use super::*;
 
-    pub fn uid() -> u32 {
-        if crate::testmode::enabled() {
-            return fake::UID;
-        }
-        #[cfg(unix)]
-        return unsafe { libc::getuid() };
-        #[cfg(not(unix))]
-        0
-    }
+    #[cfg(target_os = "macos")]
+    use super::mac as real;
 
-    /// The program that sets this up and is the helper, shipped with Glass.
-    pub fn program() -> Option<PathBuf> {
-        if !cfg!(target_os = "macos") {
-            return None;
+    #[cfg(not(target_os = "macos"))]
+    mod real {
+        use super::*;
+        pub fn locked() -> Result<Option<Locked>> {
+            Ok(None)
         }
-        if let Some(p) = std::env::var_os("GLASS_UNLOCK_PROGRAM") {
-            return Some(p.into());
+        pub fn is_password(_: &str) -> Result<bool> {
+            bail!("only a Mac can be unlocked with a passkey")
         }
-        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-        // Installed: bin/glass beside share/glass. A checkout: beside glass-host.
-        [exe.parent()?.parent()?.join("share/glass/glass-unlock"), exe.with_file_name("glass-unlock")].into_iter().find(|p| p.is_file())
-    }
-
-    pub fn as_root(args: &[&str], password: Password, why: &str) -> Result<()> {
-        if crate::testmode::enabled() {
-            return fake::as_root(args);
+        pub fn enter(_: &str, _: Locked) -> Result<()> {
+            bail!("only a Mac can be unlocked with a passkey")
         }
-        let program = program().context("this install is missing glass-unlock; reinstall Glass")?;
-        let words: Vec<String> = std::iter::once(program.display().to_string()).chain(args.iter().map(|a| a.to_string())).map(|w| crate::mic::sh_quote(&w)).collect();
-        crate::mic::as_admin(&words.join(" "), password, why)
-    }
-
-    pub fn pins() -> Result<usize> {
-        let settings = if crate::testmode::enabled() { fake::settings() } else { real::settings()? };
-        Ok(settings.map_or(0, |s| s.pins.iter().filter(|p| p.uid == uid()).count()))
     }
 
     pub fn locked() -> Result<Option<Locked>> {
         if crate::testmode::enabled() { Ok(fake::locked()) } else { real::locked() }
     }
 
-    pub fn ask() -> Result<Option<Ask>> {
-        if crate::testmode::enabled() { fake::ask() } else { real::ask() }
+    pub fn is_password(password: &str) -> Result<bool> {
+        if crate::testmode::enabled() { Ok(fake::is_password(password)) } else { real::is_password(password) }
     }
 
-    pub fn open(shared: &Shared, ticket: &Ticket) -> Result<()> {
-        if crate::testmode::enabled() {
-            return fake::open(ticket);
-        }
-        real::open(ticket, || {
-            const RETURN: u16 = 36;
-            // Nothing a viewer is holding down goes with it, and no other key between.
-            let mut keys = shared.injector.lock().unwrap();
-            keys.release_all();
-            keys.handle(glass_proto::InputEvent::KeyDown { keycode: RETURN });
-            std::thread::sleep(Duration::from_millis(20));
-            keys.handle(glass_proto::InputEvent::KeyUp { keycode: RETURN });
-            Ok(())
-        })
-    }
-
-    #[cfg(target_os = "macos")]
-    use glass_unlock::open as real;
-
-    #[cfg(not(target_os = "macos"))]
-    mod real {
-        use super::*;
-        use glass_unlock::ticket::Settings;
-
-        pub fn settings() -> Result<Option<Settings>> {
-            Ok(None)
-        }
-        pub fn locked() -> Result<Option<Locked>> {
-            Ok(None)
-        }
-        pub fn ask() -> Result<Option<Ask>> {
-            Ok(None)
-        }
-        pub fn open(_: &Ticket, _: impl FnMut() -> Result<()>) -> Result<()> {
-            anyhow::bail!("only a Mac's lock screen opens with a passkey")
-        }
+    pub fn enter(password: &str, lock: Locked) -> Result<()> {
+        if crate::testmode::enabled() { fake::enter(password) } else { real::enter(password, lock) }
     }
 }
 
-/// Test mode's Mac: locked and unlocked by `POST /test/locked?on=`.
+/// Test mode's Mac: locked and unlocked by `POST /test/locked?on=`, its password set by
+/// `POST /test/password?is=`.
 pub mod fake {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use glass_unlock::ticket::{self, Settings};
-
     use super::*;
 
-    pub const UID: u32 = 501;
-    static SETTINGS: Mutex<Option<Settings>> = Mutex::new(None);
+    static PASSWORD: Mutex<String> = Mutex::new(String::new());
     static LOCKED: Mutex<Option<Locked>> = Mutex::new(None);
 
-    fn now() -> u64 {
-        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+    pub fn lock(on: bool) {
+        let now = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        *LOCKED.lock().unwrap() = on.then(|| Locked { since: now() });
     }
 
-    pub fn lock(on: bool) {
-        *LOCKED.lock().unwrap() = on.then(|| Locked { uid: UID, since: now() });
+    pub fn set_password(to: String) {
+        *PASSWORD.lock().unwrap() = to;
     }
 
     pub fn locked() -> Option<Locked> {
         *LOCKED.lock().unwrap()
     }
 
-    pub fn settings() -> Option<Settings> {
-        SETTINGS.lock().unwrap().clone()
+    pub fn is_password(password: &str) -> bool {
+        *PASSWORD.lock().unwrap() == password
     }
 
-    /// What `glass-unlock` would do as root.
-    pub fn as_root(args: &[&str]) -> Result<()> {
-        crate::testmode::record("unlock-setup", serde_json::json!(args[0]));
-        let mut settings = SETTINGS.lock().unwrap();
-        *settings = match args {
-            ["setup", list] => {
-                let mut s = settings.take().unwrap_or(Settings { host: "test".into(), pins: vec![] });
-                s.pins.extend(serde_json::from_slice::<Vec<Pin>>(&ticket::unb64(list)?)?);
-                Some(s)
-            }
-            _ => None,
-        };
-        Ok(())
-    }
-
-    pub fn ask() -> Result<Option<Ask>> {
-        match (settings(), locked()) {
-            (Some(s), Some(l)) => Ok(Some(Ask::new(&s, l, now())?)),
-            _ => Ok(None),
-        }
-    }
-
-    pub fn open(t: &Ticket) -> Result<()> {
-        let locked = locked().context("the screen isn't locked")?;
-        ticket::check(t, &settings().context("not set up")?, locked, now())?;
+    pub fn enter(password: &str) -> Result<()> {
+        ensure!(is_password(password), "the lock screen didn't take the password");
         lock(false);
-        crate::testmode::record("unlock", serde_json::json!(t.id));
+        crate::testmode::record("unlock", serde_json::json!("password"));
         Ok(())
     }
 }

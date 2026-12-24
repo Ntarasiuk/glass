@@ -460,21 +460,23 @@ Glass keeps the computer awake so you can always reach it, but it leaves the scr
 
 ### Unlock a Mac with a passkey
 
-Open a Mac's lock screen from your phone or another computer with Face ID, Touch ID, Windows Hello or your PIN, without typing its password. Off until you turn it on:
+Open a Mac's lock screen from your phone or another computer with Face ID, Touch ID, Windows Hello or your PIN. Off until you turn it on, from each device you'll use:
 
-- **On the Mac:** Glass app › Settings › **Passkey unlock**, or `glass unlock on`. Uses the passkeys of your glassdesk.dev account (`glass account add`), so it works when you open the Mac from [glassdesk.dev/computers](https://glassdesk.dev/computers), on any device that has one.
-- **From a viewer (owner):** … › **Passkey unlock** saves a passkey for the address you have open (it needs https), such as the Mac's own on your tailnet. In the Glass app it saves one that works however that app connects.
+1. Open the Mac there as its owner, in the Glass app or in a browser over https (the Mac's address on your tailnet, or [glassdesk.dev/computers](https://glassdesk.dev/computers)).
+2. Choose … › **Passkey unlock**, type the Mac's password, and save the passkey.
 
-Either way the Mac asks for an administrator's password once. After that, when the Mac's screen is locked, the viewer offers **Unlock**.
+From then on, when the Mac's screen is locked, the viewer offers **Unlock**. Glass enters the password for you, so your keychain and saved passwords open as they do when you type it.
 
 What to expect:
 
-- **Some saved passwords stay locked.** About ten seconds after it locks, macOS closes some of your saved passwords and keys, and only typing the Mac's password opens them again. The desktop, your apps and the login keychain work. To open the rest, lock the Mac and type its password.
+- **Your password is stored encrypted on your Mac, and only your passkey can unlock it.** Glass can't read it in between, and it never goes to glassdesk.dev.
+- **The passkey has to be one that can do this.** Those in iCloud Keychain (iOS 18, macOS 15 or later) and Google Password Manager can. The viewer tells you if yours can't.
 - **After a restart** you still need the password, for FileVault and for signing in.
+- **After you change the Mac's password,** turn it on again.
 - **The password always works** at the lock screen, as before.
 - Not in the Android app yet.
 
-Glass never has your Mac's password. The passkey signs a request that names this Mac and this one time it locked, good for two minutes. A small helper that runs as root (`/Library/PrivilegedHelperTools/dev.glassdesk.unlock`) checks it, and tells macOS to open the screen. To take it all out again: `glass unlock off`, the Glass app, or `glass uninstall`.
+To turn it off and delete the stored password: `glass unlock off`, or Glass app › Settings › **Passkey unlock**.
 
 ### Keyboard and ⌘ shortcuts on iPad
 
@@ -566,7 +568,7 @@ glass requests / allow [id] / deny [id]   Connection requests waiting for an ans
 glass chat "…"           Message everyone viewing
 glass notifications      Devices that get notifications (test, off <id>)
 glass mic [install|uninstall]  Viewers' microphones here: status, set up, or remove the driver
-glass unlock [on|off]    Open this Mac's lock screen with your account's passkeys: status, on or off
+glass unlock [off]       Opening this Mac's lock screen with a passkey: status, or off (on: from a viewer)
 glass support            Get help: a code for someone at glassdesk.dev/help (nothing stays afterwards)
 glass privacy on|off     Blank this screen and block local input while viewed
 glass log [-n 20] [--json]   Connection history
@@ -690,7 +692,7 @@ Hyprland keeps its own Super shortcuts. In fullscreen (Ctrl+Shift+F), Chromium's
 - With Tailscale, traffic stays on your private tailnet and goes directly between devices when possible.
 - Access control: a device is let in if Tailscale reports it belongs to the same user as the Mac, if it presents the access token, or (as a guest) if its Tailscale user is named by an access rule or `tailnet-members` is on. Glass sends nothing to a session (video, audio, clipboard, input) until it is authenticated. Links, single sign-on, LDAP, access rules, posture checks and passkeys can narrow that further; see above.
 - On the local network Glass announces a computer's name, operating system, Glass version, an id made for this, and its tailnet name when it has one, nothing else (`glass config nearby off` stops it). A device there, or on a VPN into it, with no token, link or pass gets in only when the person at the computer allows it. To an app that connects directly Glass also gives its hostname and a public key made for this (not the one links from anywhere carry), which the app remembers the computer by.
-- Glass runs as your user (a LaunchAgent on macOS, a systemd user service on Linux, a sign-in entry on Windows), never as root. On Windows you can opt into the Glass Secure Desktop service, whose SYSTEM helper only serves your own Glass (see [Windows host](#windows-host-beta)). Two exceptions you can opt into on a Mac: **Stay awake with the lid closed** installs a sudoers rule that lets it turn sleep off and on (`pmset -a disablesleep 0|1`), nothing else; and **Passkey unlock** installs a root helper that opens the lock screen for passkeys pinned with an administrator's password, and nothing else (see [Unlock a Mac with a passkey](#unlock-a-mac-with-a-passkey)).
+- Glass runs as your user (a LaunchAgent on macOS, a systemd user service on Linux, a sign-in entry on Windows), never as root. On Windows you can opt into the Glass Secure Desktop service, whose SYSTEM helper only serves your own Glass (see [Windows host](#windows-host-beta)). The one exception you can opt into: **Stay awake with the lid closed** on a Mac installs a sudoers rule that lets it turn sleep off and on (`pmset -a disablesleep 0|1`), nothing else.
 - Keys pressed into a password field, or anywhere while a Linux session is locked, aren't shown to viewers or logged.
 - The file browser is for the computer's owner only (not links or guests), sees only the home folder (no `..`, no symlinks out), and moves to the Trash rather than deleting.
 - Fleet (opt-in) sends a computer's details to your glassdesk.dev account and lets that account ask for a fixed set of actions, each signed by your passkey and checked by the computer itself. See [Glass Fleet](#glass-fleet-new) for what's sent and what can and can't happen.

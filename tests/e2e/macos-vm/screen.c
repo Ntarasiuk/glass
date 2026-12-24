@@ -1,5 +1,5 @@
 // For the VM tests: locks the screen, and types at it as a person would.
-//   screen lock | screen type <text>   (type ends with Return; "" is Return alone)
+//   screen lock | screen type <text>, then Return | screen text <text>, and no Return
 #include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -22,10 +22,11 @@ int main(int argc, char **argv) {
     int (*lock)(void) = (int (*)(void))dlsym(login, "SACLockScreenImmediate");
     return lock ? lock() : 1;
   }
-  if (argc == 3 && !strcmp(argv[1], "type")) {
+  if (argc == 3 && (!strcmp(argv[1], "type") || !strcmp(argv[1], "text"))) {
     if (!CGPreflightPostEventAccess()) return fprintf(stderr, "no Accessibility permission\n"), 1;
-    for (char *c = argv[2]; *c; c++) press(0, *c);
-    press(36, 0);
+    CFStringRef text = CFStringCreateWithCString(NULL, argv[2], kCFStringEncodingUTF8);
+    for (CFIndex i = 0; i < CFStringGetLength(text); i++) press(0, CFStringGetCharacterAtIndex(text, i));
+    if (!strcmp(argv[1], "type")) press(36, 0);
     return 0;
   }
   // The user's data-protection keybag: 0 open, 1 locked, 3 no password set.

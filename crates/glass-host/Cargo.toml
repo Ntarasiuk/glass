@@ -14,7 +14,6 @@ clap = { version = "4.6.7", features = ["derive", "env"] }
 cliclack = "0.5.6"
 console = "0.16.6"
 glass-proto = { version = "0.26.0", path = "../glass-proto" }
-glass-unlock = { path = "../glass-unlock" }
 openh264 = "0.9"
 # Vendored libopus (BSD), built by cmake and linked statically: no system library needed.
 opus = "0.4"
@@ -42,6 +41,7 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 rtc = { version = "0.21.1", default-features = false }
 ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
 png = "0.17"
+zeroize = "1.9"
 zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 mdns-sd = "0.21.7"
 if-addrs = "0.15.0"
