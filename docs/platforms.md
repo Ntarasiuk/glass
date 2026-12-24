@@ -39,7 +39,7 @@ Windows shipped in 0.13.0 (beta); a ✅ there means it ran in a Windows 11 Arm V
 | Pen pressure and tilt | ✅ | ❌ | 🧪 synthetic pen | |
 | Game controllers | ❌ | ✅ uinput | 🧪 ViGEmBus | Windows: a virtual Xbox 360 controller when ViGEmBus is installed |
 | Use the lock screen / sign-in screen (while signed in) | ✅ | ? | ✅ SYSTEM helper | Windows: `glass service install` keeps a SYSTEM helper on the input desktop |
-| Unlock with a passkey | 🧪 | — | — | macOS: `glass unlock on` or a viewer's … menu. Browser and Glass app viewers, not Android |
+| Unlock with a passkey | 🧪 | — | — | macOS: turned on in a viewer's … menu. Browser and Glass app viewers, not Android |
 | Control elevated windows, UAC prompts | — | — | ✅ SYSTEM helper | Same service; input passes UIPI through SYSTEM |
 | Sign in after a restart (nobody signed in yet) | ❌ | ❌ | ✅ sign-in host | Windows: the same service serves the sign-in screen (screen and input only) until someone signs in, then the user's own host takes over |
 | Keep the screen when a Remote Desktop session disconnects | — | — | ✅ moved to the console, locked | Windows: the same service does what `tscon <id> /dest:console` does when nobody is signed in at the computer. Without it, viewers are told what happened |

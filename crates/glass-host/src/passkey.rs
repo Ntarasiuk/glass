@@ -22,7 +22,7 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(120);
 /// COSE ES256: ECDSA P-256 with SHA-256.
 const ES256: i64 = -7;
 /// DER SubjectPublicKeyInfo header for an uncompressed P-256 key (id-ecPublicKey, prime256v1).
-const P256_SPKI_PREFIX: [u8; 26] = [
+pub(crate) const P256_SPKI_PREFIX: [u8; 26] = [
     0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
     0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
 ];
@@ -182,7 +182,7 @@ fn decode(s: &str) -> Result<Vec<u8>> {
 }
 
 /// The 65-byte uncompressed point of a P-256 SubjectPublicKeyInfo.
-fn spki_point(spki: &[u8]) -> Option<[u8; 65]> {
+pub(crate) fn spki_point(spki: &[u8]) -> Option<[u8; 65]> {
     let point = spki.strip_prefix(&P256_SPKI_PREFIX[..])?;
     (point.len() == 65 && point[0] == 0x04).then(|| point.try_into().unwrap())
 }

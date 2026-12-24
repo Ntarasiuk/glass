@@ -2709,7 +2709,6 @@ dependencies = [
  "evdev",
  "futures-util",
  "glass-proto",
- "glass-unlock",
  "gpui-kit",
  "hyper",
  "hyper-util",
@@ -2758,25 +2757,13 @@ dependencies = [
  "winresource",
  "wtransport",
  "x11rb",
+ "zeroize",
  "zip",
 ]
 
 [[package]]
 name = "glass-proto"
 version = "0.26.0"
-
-[[package]]
-name = "glass-unlock"
-version = "0.26.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "libc",
- "objc2-core-foundation",
- "ring",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "glib"

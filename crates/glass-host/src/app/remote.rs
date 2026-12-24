@@ -15,12 +15,11 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_fle
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use anyhow::Context as _;
 use glass_proto::InputEvent;
-use glass_unlock::ticket::Ask;
 use serde_json::{Value, json};
 
 use super::ui::{self, I};
+use crate::unlock::passkey::Ask;
 use crate::viewer::{Session, Status, Stream, Target, keys, passkey, unlock};
 
 /// Asks the window to close the viewer (the Disconnect button).
@@ -36,6 +35,18 @@ struct Line {
     from: String,
     text: String,
     mine: bool,
+}
+
+/// Turning passkey unlock on for a Mac.
+struct UnlockSetup {
+    password: Entity<InputState>,
+    /// The passkey, once made: a wrong password doesn't make another.
+    made: Option<Value>,
+    /// The Mac is checking the password.
+    checking: bool,
+    /// The last one was wrong.
+    wrong: bool,
+    _enter: Subscription,
 }
 
 /// The toolbar's settings panels, laid out as the phone viewer's sheets.
@@ -181,8 +192,8 @@ pub struct RemoteView {
     locked_hidden: bool,
     /// This computer is checking who you are: the keys stay here.
     confirming: bool,
-    /// An unlock is on its way.
-    unlocking: bool,
+    /// Turning passkey unlock on: its password card is up.
+    unlock_setup: Option<UnlockSetup>,
     /// Drawing on the screen instead of using it.
     drawing: bool,
     pen: usize,
@@ -205,6 +216,11 @@ pub struct RemoteView {
     /// The settings panel open from the toolbar.
     sheet: Option<Sheet>,
     _subs: Vec<Subscription>,
+}
+
+fn with_password(mut setup: Value, password: &str) -> Value {
+    setup["password"] = password.into();
+    setup
 }
 
 /// Frees an image that's done with. GPUI keeps every image it has drawn (decoded, and in the
@@ -372,7 +388,7 @@ impl RemoteView {
             locked: None,
             locked_hidden: false,
             confirming: false,
-            unlocking: false,
+            unlock_setup: None,
             drawing: false,
             pen: 0,
             strokes: HashMap::new(),
@@ -507,7 +523,7 @@ impl RemoteView {
                 self.cursors.forget();
                 self.sent_viewport.clear();
                 // Said again next, if it still is.
-                (self.locked, self.unlocking) = (None, false);
+                (self.locked, self.unlock_setup) = (None, None);
                 if let Some(name) = msg["computer"].as_str().filter(|n| !n.is_empty()) {
                     window.set_window_title(&format!("{name} · Glass"));
                 }
@@ -545,7 +561,9 @@ impl RemoteView {
             }
             "notice" => super::toast(window, cx, Ok(text("msg"))),
             "error" if msg["msg"] != "unauthorized" => {
-                self.unlocking = false;
+                if let Some(s) = &mut self.unlock_setup {
+                    s.checking = false;
+                }
                 super::toast(window, cx, Err(anyhow::anyhow!(text("msg"))));
             }
             "_error" => super::toast(window, cx, Err(anyhow::anyhow!(text("msg")))),
@@ -584,13 +602,23 @@ impl RemoteView {
                 let ask = serde_json::from_value::<Option<Ask>>(msg["ask"].clone()).ok().flatten();
                 if ask.is_none() {
                     self.locked_hidden = false;
-                    if std::mem::take(&mut self.unlocking) {
-                        // macOS keeps those closed until the password itself is typed.
-                        super::toast(window, cx, Ok("Unlocked, except some saved passwords".into()));
-                    }
                 }
-                self.locked = ask.filter(|a| unlock::key(a).is_some());
+                let origin = unlock::origin(&self.session.target);
+                self.locked = ask.filter(|a| unlock::key(a, &origin).is_some());
             }
+            "unlockSetup" => match &mut self.unlock_setup {
+                Some(s) if msg["on"] == false => {
+                    (s.checking, s.wrong) = (false, true);
+                    s.password.update(cx, |p, cx| {
+                        p.set_value("", window, cx);
+                        p.focus(window, cx);
+                    });
+                }
+                _ => {
+                    self.close_unlock_setup(window, cx);
+                    super::toast(window, cx, Ok("Passkey unlock is on".into()));
+                }
+            },
             "agentAnswered" => self.asks.retain(|a| a["id"] != msg["id"]),
             "agentStatus" => self.agent = msg["status"].clone(),
             "thumbs" => {
@@ -1119,10 +1147,10 @@ impl RemoteView {
         self.sheet = None;
         window.focus(&self.focus, cx);
         let Some(ask) = self.locked.clone() else { return };
-        let computer = self.name();
-        self.confirm(async move { unlock::unlock(&ask, &computer).await }, window, cx, |v, msg, window, cx| match msg {
+        let (origin, computer) = (unlock::origin(&self.session.target), self.name());
+        self.confirm(async move { unlock::unlock(&ask, &origin, &computer).await }, window, cx, |v, msg, window, cx| match msg {
             Ok(msg) => {
-                (v.locked, v.unlocking) = (None, true);
+                v.locked = None;
                 v.session.control(msg);
             }
             // Changed their mind: the notice is back.
@@ -1131,33 +1159,57 @@ impl RemoteView {
         });
     }
 
-    /// Lets a new passkey of this app's unlock the Mac: its password is asked for there.
+    /// Asks for the Mac's password, to have a new passkey of this app's unlock it.
     fn set_up_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sheet = None;
-        let computer = self.name();
-        let answer = window.prompt(
-            PromptLevel::Info,
-            &format!("Unlock {computer} with a passkey?"),
-            Some("Its password is still needed after a restart, and for some saved passwords."),
-            &["Save passkey", "Cancel"],
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            if answer.await != Ok(0) {
-                return;
+        let hint = format!("{}’s password", self.name());
+        let password = cx.new(|cx| InputState::new(window, cx).placeholder(hint).masked(true));
+        password.update(cx, |p, cx| p.focus(window, cx));
+        let enter = cx.subscribe_in(&password, window, |this, _, ev: &FieldEvent, window, cx| {
+            if let FieldEvent::PressEnter { .. } = ev {
+                this.send_unlock_setup(window, cx);
             }
-            let _ = this.update_in(cx, |v, window, cx| {
-                let name = computer.clone();
-                v.confirm(async move { unlock::set_up(&name).await }, window, cx, move |v, msg, window, cx| {
-                    let said = msg.context("No passkey saved").map(|msg| {
-                        v.session.control(msg);
-                        format!("Type the password on {computer}")
-                    });
-                    super::toast(window, cx, said);
-                });
-            });
-        })
-        .detach();
+        });
+        self.unlock_setup = Some(UnlockSetup { password, made: None, checking: false, wrong: false, _enter: enter });
+        cx.notify();
+    }
+
+    fn close_unlock_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_setup.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Makes the passkey (once), and sends it with the password for the Mac to check.
+    fn send_unlock_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(s) = self.unlock_setup.as_mut().filter(|s| !s.checking) else { return };
+        let password = s.password.read(cx).value().to_string();
+        if password.is_empty() {
+            return;
+        }
+        (s.checking, s.wrong) = (true, false);
+        cx.notify();
+        if let Some(made) = s.made.clone() {
+            self.session.control(with_password(made, &password));
+            return;
+        }
+        let (origin, computer) = (unlock::origin(&self.session.target), self.name());
+        self.confirm(async move { unlock::set_up(&origin, &computer).await }, window, cx, move |v, made, window, cx| {
+            let Some(s) = &mut v.unlock_setup else { return };
+            match made {
+                Ok(made) => {
+                    s.made = Some(made.clone());
+                    v.session.control(with_password(made, &password));
+                }
+                Err(e) => {
+                    s.checking = false;
+                    if !e.is::<passkey::Declined>() {
+                        super::toast(window, cx, Err(e.context("No passkey saved")));
+                    }
+                }
+            }
+        });
     }
 
     /// Runs `ask`, which has this computer check who you are; the keys stay here meanwhile.
@@ -1654,6 +1706,52 @@ impl RemoteView {
         )
     }
 
+    /// The password card, while turning passkey unlock on.
+    fn unlock_setup_card(&self, s: &UnlockSetup, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let name = self.name();
+        let (says, color) = if s.wrong {
+            ("Wrong password.", theme.danger)
+        } else {
+            ("The password is stored encrypted. Only this passkey can open it.", theme.muted_foreground)
+        };
+        div().absolute().inset_0().flex().items_center().justify_center().p_3().child(
+            v_flex()
+                .occlude()
+                .w(super::text_size::pt(340.))
+                .max_w_full()
+                .p_4()
+                .gap_3()
+                .rounded(px(12.))
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_lg()
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("Unlock {name} with a passkey?")))
+                        .child(div().text_xs().text_color(color).child(says)),
+                )
+                .child(Input::new(&s.password).small().disabled(s.checking))
+                .child(
+                    h_flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(Button::new("unlock-setup-cancel").small().ghost().label("Cancel").on_click(cx.listener(|this, _, window, cx| this.close_unlock_setup(window, cx))))
+                        .child(
+                            Button::new("unlock-setup-save")
+                                .small()
+                                .primary()
+                                .label("Save passkey")
+                                .loading(s.checking)
+                                .disabled(s.checking)
+                                .on_click(cx.listener(|this, _, window, cx| this.send_unlock_setup(window, cx))),
+                        ),
+                ),
+        )
+    }
+
     /// The pen colours, and a way to clear what you drew.
     fn pens(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -1920,6 +2018,9 @@ impl Render for RemoteView {
         }
         if self.locked.is_some() && !self.locked_hidden && !self.confirming && status == Status::Live {
             area = area.child(self.locked_notice(cx));
+        }
+        if let Some(s) = self.unlock_setup.as_ref().filter(|_| status == Status::Live) {
+            area = area.child(self.unlock_setup_card(s, cx));
         }
 
         // Where the area is, for mapping the pointer and sizing the stream; and the text

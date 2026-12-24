@@ -2153,21 +2153,20 @@ async fn control(
             ClientMsg::Media { action, position } => crate::now_playing::command(&action, position),
             ClientMsg::WatchTextFocus { on } => ctx.text_focus.set(on),
             ClientMsg::Unlock(_) if !perms.input => refuse("This link is view only."),
-            ClientMsg::Unlock(ticket) => {
+            ClientMsg::Unlock(answer) => {
                 let (shared, tx, who) = (shared.clone(), ctx.ctl_tx.clone(), device.clone());
                 tokio::spawn(async move {
-                    if let Err(e) = crate::unlock::unlock(shared, ticket, who).await {
+                    if let Err(e) = crate::unlock::unlock(shared, answer, who).await {
                         let _ = tx.send(ServerMsg::Error { msg: format!("Couldn't unlock: {e:#}") });
                     }
                 });
             }
-            ClientMsg::UnlockSetup { .. } if guest => refuse(OWNER_ONLY),
-            ClientMsg::UnlockSetup { origin, id, public_key } => {
+            ClientMsg::UnlockSetup(_) if guest => refuse(OWNER_ONLY),
+            ClientMsg::UnlockSetup(new) => {
                 let tx = ctx.ctl_tx.clone();
                 tokio::task::spawn_blocking(move || {
-                    // The password dialog shows on this computer's screen (seen in the stream).
-                    let _ = tx.send(match crate::unlock::add(&origin, id, &public_key, crate::mic::Ask::Dialog) {
-                        Ok(msg) => ServerMsg::Notice { msg },
+                    let _ = tx.send(match crate::unlock::add(&new) {
+                        Ok(on) => ServerMsg::UnlockSetup { on },
                         Err(e) => ServerMsg::Error { msg: format!("Couldn't set up passkey unlock: {e:#}") },
                     });
                 });

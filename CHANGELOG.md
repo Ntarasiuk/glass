@@ -8,7 +8,7 @@ December 23, 2026
 
 ### Mac
 
-- **Unlock a locked Mac with a passkey.** When the Mac you're viewing is locked, the viewer offers **Unlock**: Face ID, a fingerprint, Windows Hello or a PIN instead of typing the Mac's password, which Glass never has. Off until you turn it on, in … › Passkey unlock, in Settings, or with `glass unlock on`. It works in the browser and the Glass app, not yet in the Android app. Some saved passwords stay closed until you type the Mac's password, and you still need it after a restart. It's new, and tried so far only on macOS 26: [tell us](https://github.com/Ntarasiuk/glass/issues/339) how it goes. [How it works](https://glassdesk.dev/docs#unlock-a-mac-with-a-passkey). Thanks to Max (@maxfi) for the idea.
+- **Unlock a locked Mac with a passkey.** When the Mac you're viewing is locked, the viewer offers **Unlock**: Face ID, a fingerprint, Windows Hello or a PIN instead of typing the Mac's password. That's stored encrypted on the Mac, and only your passkey can unlock it. Off until you turn it on, in … › Passkey unlock. It works in the browser and the Glass app, not yet in the Android app. You still need the password after a restart. It's new, and tried so far only on macOS 26: [tell us](https://github.com/Ntarasiuk/glass/issues/339) how it goes. [How it works](https://glassdesk.dev/docs#unlock-a-mac-with-a-passkey). Thanks to Max (@maxfi) for the idea.
 
 ### The Glass app
 

@@ -104,11 +104,6 @@ fn openers() -> Vec<Manager> {
     std::fs::read(dir().join("openers.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// The same passkeys, to unlock its lock screen too (see `crate::unlock`).
-pub fn opener_pins(uid: u32) -> Vec<glass_unlock::ticket::Pin> {
-    openers().into_iter().map(|m| glass_unlock::ticket::Pin { uid, cred: m.cred, key: m.key, rp_id: rp_id(), origin: origin() }).collect()
-}
-
 /// How many passkeys may open this computer.
 pub fn openers_count() -> usize {
     openers().len()

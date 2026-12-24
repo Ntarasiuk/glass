@@ -866,6 +866,11 @@ struct SlowQuery {
 }
 
 #[derive(serde::Deserialize)]
+struct PasswordQuery {
+    is: String,
+}
+
+#[derive(serde::Deserialize)]
 struct PauseQuery {
     on: bool,
 }
@@ -967,6 +972,7 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
             post(|Query(q): Query<PauseQuery>| async move { PAUSED.store(q.on, Ordering::Relaxed) }),
         )
         .route("/test/locked", post(|Query(q): Query<PauseQuery>| async move { crate::unlock::fake::lock(q.on) }))
+        .route("/test/password", post(|Query(q): Query<PasswordQuery>| async move { crate::unlock::fake::set_password(q.is) }))
         .route("/test/corrupt", post(|| async { CORRUPT_NEXT.store(true, Ordering::Relaxed) }))
         .route(
             "/test/slow-files",

@@ -29,7 +29,6 @@ import { createCursor } from './cursor.js';
 import { createKeyBar } from './keybar.js';
 import { createViewerKeys } from './viewer-keys.js';
 import { createUnlock } from './unlock.js';
-import { confirm } from './vendor/ui-sdk/web/alert-dialog.js';
 
 // Shortcuts iPadOS keeps for itself (no web page or app can capture them), sent as one tap.
 const CMD = K.MetaLeft;
@@ -723,7 +722,7 @@ const push = createPush({
   actions: !remoteKey,
 });
 let computerName; // what the host calls itself (from welcome)
-const unlock = createUnlock({ ui, control, confirm, name: () => computerName ?? machineName(currentHost), log });
+const unlock = createUnlock({ ui, control, name: () => computerName ?? machineName(currentHost), scope: () => remoteKey ?? currentHost, log });
 // A struggling device asks for a smaller picture (Compute Pressure).
 let pressureScale = 1;
 
@@ -1334,7 +1333,6 @@ function onControl(msg) {
       ui.toast({ text: `The microphone works on ${machineName(currentHost)} now.`, timeout: 6000, action: { label: 'Turn on', run: () => toggleMic() } });
       break;
     case 'notice':
-      unlock.onAnswer();
       ui.toast({ text: msg.msg });
       break;
     case 'push':
@@ -1380,6 +1378,9 @@ function onControl(msg) {
       break;
     case 'lock':
       unlock.onLock(msg.ask);
+      break;
+    case 'unlockSetup':
+      unlock.onSetUp(msg.on);
       break;
     case 'bitrate':
       targetMbps = msg.bps / 1e6;
@@ -1451,7 +1452,7 @@ function onControl(msg) {
       if (msg.msg.startsWith("Couldn't fit") && resolutionMode.startsWith('fit:')) setResolution('auto');
       // The camera couldn't start: nothing is coming to its window.
       if (cameraOn && /camera/i.test(msg.msg)) ui.setCameraOn((cameraOn = false));
-      unlock.onAnswer();
+      unlock.onError(msg.msg);
       if (msg.msg !== 'unauthorized') ui.toast({ text: msg.msg, kind: 'error', timeout: 6000 });
       log('error', `host: ${msg.msg}`);
       break;
