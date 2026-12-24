@@ -2200,7 +2200,7 @@ async fn control(
             }
             ClientMsg::Voice { .. } if guest => refuse(OWNER_ONLY),
             ClientMsg::Voice { on } => {
-                if let Err(e) = voice.set(on) {
+                if let Err(e) = voice.set(on, ctx.ctl_tx.clone()) {
                     refuse(&format!("{e:#}"));
                 }
             }

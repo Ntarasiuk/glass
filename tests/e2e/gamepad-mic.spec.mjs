@@ -139,6 +139,52 @@ test.describe('talking with the person at the computer', () => {
     await expect.poll(() => records('voice')).toEqual([true, false]);
   });
 
+  it('says a call is on, for how long, and hangs up, with the toolbar hidden too', async ({ page, host }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(host.url());
+    await expectVideo(page);
+    const bar = page.locator('#call-bar');
+    await expect(bar).toBeHidden();
+    await page.evaluate(() => document.getElementById('btn-talk').click());
+    await expect(bar).toContainText('On a call');
+    await expect(page.locator('#call-time')).toHaveText('0:02', { timeout: 5000 });
+    await page.evaluate(() => document.getElementById('btn-hide-toolbar').click());
+    await expect(bar).toBeVisible();
+    await bar.getByRole('button', { name: 'Hang up' }).click();
+    await expect(bar).toBeHidden();
+    await expect.poll(async () => (await host.get('/test/records?kind=voice')).records).toEqual([true, false]);
+  });
+
+  // An iPhone turns the page's own sound down while its microphone is on, but not a stream's.
+  it('plays the sound as a stream during a call on an iPhone', async ({ page, host }) => {
+    await page.addInitScript(() => {
+      const ua = `${navigator.userAgent} iPhone`;
+      Object.defineProperty(navigator, 'userAgent', { get: () => ua });
+      const RealAudio = window.Audio;
+      window.__sounds = [];
+      window.Audio = function (...args) {
+        const element = new RealAudio(...args);
+        window.__sounds.push(element);
+        return element;
+      };
+      const connect = AudioNode.prototype.connect;
+      AudioNode.prototype.connect = function (to, ...rest) {
+        if (this instanceof AudioWorkletNode) window.__soundTo = to.constructor.name;
+        return connect.call(this, to, ...rest);
+      };
+    });
+    await page.goto(host.url());
+    await expectVideo(page);
+    const sound = () => page.evaluate(() => ({ to: window.__soundTo, playing: window.__sounds.map((e) => !e.paused && e.srcObject.active) }));
+    const talk = page.locator('#btn-talk');
+    await talk.click();
+    await expect.poll(sound).toEqual({ to: 'MediaStreamAudioDestinationNode', playing: [true] });
+    await talk.click();
+    await expect.poll(sound).toEqual({ to: 'AudioDestinationNode', playing: [false] });
+    await talk.click();
+    await expect.poll(sound).toEqual({ to: 'MediaStreamAudioDestinationNode', playing: [true] });
+  });
+
   it("isn't offered to guests", async ({ browser, host }) => {
     const made = JSON.parse(host.cli('link', '--tailnet', '--json', '--for', '1h'));
     const page = await (await browser.newContext()).newPage();

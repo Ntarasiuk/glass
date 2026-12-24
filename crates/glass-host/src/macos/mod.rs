@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod audio;
 pub mod ax;
+pub mod callbar;
 pub mod capture;
 pub mod clipboard;
 pub mod clock;

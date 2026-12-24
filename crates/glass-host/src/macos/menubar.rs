@@ -215,17 +215,21 @@ pub fn run(rt: tokio::runtime::Handle) -> ! {
     refresh(&viewers::subscribe().borrow().clone(), &State::now());
     // Viewers' drawings, shown on this Mac.
     super::overlay::start(&rt);
+    // Who a call is with, while one is on.
+    super::callbar::start(&rt);
 
     // Redraw when viewers come and go, when permissions or updates change (checked every
     // few seconds), and each minute (for the "3 min" labels).
     rt.spawn(async {
         let mut rx = viewers::subscribe();
+        let mut calls = crate::voice::calls();
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
         let mut shown = State::now();
         let mut ticks = 0u32;
         loop {
             tokio::select! {
                 changed = rx.changed() => if changed.is_err() { return },
+                changed = calls.changed() => if changed.is_err() { return },
                 _ = tick.tick() => {
                     ticks += 1;
                     let state = State::now();
@@ -351,6 +355,10 @@ fn menu(
             n => format!("{n} viewers"),
         };
         menu.addItem(&label(&heading));
+        let call = crate::voice::calls().borrow().clone();
+        if !call.is_empty() {
+            menu.addItem(&label(&format!("On a call with {}", call.join(", "))));
+        }
         for v in list {
             // Choosing a viewer disconnects just that one.
             let row = item(

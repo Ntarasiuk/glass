@@ -1103,6 +1103,7 @@ const onWorker = ({ data }) => {
       audioOn = data.on;
       ui.setAudioOn(data.on);
       if (!data.on) audioContext?.suspend();
+      else if (audioContext && audioContext.state !== 'running') audioContext.resume().catch(() => {});
       log('info', `audio ${data.on ? 'on' : 'off'}`);
       break;
   }
@@ -2043,6 +2044,7 @@ function formatBytes(n) {
 }
 
 let audioContext;
+let audioNode; // the worklet that plays it
 let audioLoading = false; // its worklet is on the way, and sound starts when it's in
 let audioOn = false; // what the worker is doing; audioContext.state is the browser's own
 function toggleAudio() {
@@ -2058,7 +2060,8 @@ function toggleAudio() {
       .addModule(new URL('audio-worklet.js', import.meta.url))
       .then(() => {
         const node = new AudioWorkletNode(audioContext, 'glass-audio', { outputChannelCount: [2] });
-        node.connect(audioContext.destination);
+        audioNode = node;
+        routeSound();
         worker.postMessage({ type: 'audioPort', port: node.port }, [node.port]);
         worker.postMessage({ type: 'audioToggle' });
         setMediaSession();
@@ -2069,14 +2072,51 @@ function toggleAudio() {
         // Start over on the next tap.
         audioContext.close().catch(() => {});
         audioContext = undefined;
+        audioNode = undefined;
+        callSound = undefined;
         setAudioSession();
         ui.toast({ text: `Couldn't turn the sound on: ${e.message ?? e}`, kind: 'error' });
       })
       .finally(() => { audioLoading = false; });
     return;
   }
-  if (audioContext.state === 'suspended') audioContext.resume();
+  if (audioContext.state !== 'running') audioContext.resume(); // Safari also has 'interrupted'
   worker.postMessage({ type: 'audioToggle' });
+}
+
+// An iPhone or iPad turns a page's own sound down to almost nothing while its microphone is
+// on, but not a media stream's, which it takes for the other end of a call (WebKit 236219).
+// So the sound goes out as one for as long as the microphone is on.
+const quietWithMic = mobile && !/Android/.test(navigator.userAgent);
+let callSound; // { out, element }, once it's been needed
+function routeSound() {
+  if (!audioNode) return;
+  const context = audioContext;
+  const asStream = quietWithMic && Boolean(micStream);
+  audioNode.disconnect();
+  if (!asStream) {
+    callSound?.element.pause();
+    audioNode.connect(context.destination);
+    return;
+  }
+  if (!callSound) {
+    const out = context.createMediaStreamDestination();
+    const element = new Audio();
+    element.srcObject = out.stream;
+    callSound = { out, element };
+  }
+  audioNode.connect(callSound.out);
+  // Turning the microphone on can interrupt the context.
+  if (audioOn && context.state !== 'running') context.resume().catch(() => {});
+  callSound.element.play().then(
+    () => log('info', 'sound plays as a call', { context: context.state }),
+    (e) => {
+      if (!micStream || context !== audioContext) return; // hung up meanwhile
+      log('warn', `sound can't play as a call: ${e.message ?? e}`);
+      audioNode.disconnect();
+      audioNode.connect(context.destination);
+    },
+  );
 }
 
 // The viewer's microphone, as a microphone on the host.
@@ -2134,6 +2174,7 @@ async function startMic() {
     worker.postMessage({ type: 'micPort', port: node.port }, [node.port]);
     worker.postMessage({ type: 'mic', on: true });
     ui.setMicOn(true);
+    routeSound();
     log('info', 'microphone on', { sampleRate: micContext.sampleRate });
   } catch (e) {
     stream?.getTracks().forEach((t) => t.stop());
@@ -2162,8 +2203,10 @@ async function toggleTalk() {
   control({ t: 'voice', on: true });
   if (!audioOn) toggleAudio();
   if (!micStream && !micStarting) await startMic();
-  if (!micStream && talking) stopMic(); // the mic didn't start
-  else log('info', 'call started');
+  if (!talking) return; // hung up before the mic was on
+  if (!micStream) return stopMic(); // the mic didn't start
+  ui.callStarted();
+  log('info', 'call started');
 }
 
 // The computer's camera, in a small window: pictures come a few a second while it's open.
@@ -2190,6 +2233,7 @@ function stopMic() {
   micGraph = undefined;
   setAudioSession();
   if (!wasOn) return;
+  routeSound();
   worker.postMessage({ type: 'mic', on: false });
   ui.setMicOn(false);
   log('info', 'microphone off');

@@ -221,7 +221,8 @@ pub struct RemoteView {
     fitted: bool,
     mic: bool,
     /// In a call with the person at the computer: this microphone plays on its speakers.
-    talking: bool,
+    /// Since when there's been a call with the person there.
+    talking: Option<std::time::Instant>,
     /// Seeing the computer's camera, and its newest picture.
     camera: bool,
     camera_picture: Option<Arc<Image>>,
@@ -350,6 +351,17 @@ impl RemoteView {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
             }
         });
+        // A call's time, on screen.
+        let call = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok(()) = this.update(cx, |v, cx| {
+                    if v.visible && v.talking.is_some() {
+                        cx.notify();
+                    }
+                }) else { break };
+            }
+        });
         // Game controllers, while this is on screen and the app is in front.
         let pads = cx.spawn_in(window, async move |this, cx| {
             let mut pads = crate::viewer::sys::Pads::default();
@@ -454,7 +466,7 @@ impl RemoteView {
             extended: false,
             fitted: false,
             mic: false,
-            talking: false,
+            talking: None,
             camera: false,
             camera_picture: None,
             low_data: prefs.low_data.unwrap_or(false),
@@ -484,7 +496,7 @@ impl RemoteView {
             thumbs: HashMap::new(),
             #[cfg(windows)]
             shown: HashMap::new(),
-            _tasks: vec![frames, clip, fade, pads, previews],
+            _tasks: vec![frames, clip, fade, pads, previews, call],
             volume,
             sound_open: false,
             sheet: None,
@@ -1474,9 +1486,9 @@ impl RemoteView {
                         })))
                     })
                     .when(roomy && self.can_talk(), |d| {
-                        let tip = if self.talking { "Hang up" } else { "Talk with the person at the computer" };
-                        d.child(on(Button::new("remote-talk").small(), self.talking).icon(if self.talking { I::PhoneOff } else { I::Phone }).tooltip(tip).on_click(cx.listener(|v, _, _, cx| {
-                            v.set_talking(!v.talking);
+                        let tip = if self.talking.is_some() { "Hang up" } else { "Talk with the person at the computer" };
+                        d.child(on(Button::new("remote-talk").small(), self.talking.is_some()).icon(if self.talking.is_some() { I::PhoneOff } else { I::Phone }).tooltip(tip).on_click(cx.listener(|v, _, _, cx| {
+                            v.set_talking(v.talking.is_none());
                             cx.notify();
                         })))
                     })
@@ -1890,7 +1902,7 @@ impl RemoteView {
     fn agent_asks(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let owner = self.owner();
-        v_flex().absolute().top_3().left_3().when(self.bar, |d| d.mt(super::text_size::pt(BAR))).w(super::text_size::pt(340.)).gap_2().children(self.asks.iter().map(|a| {
+        v_flex().w(super::text_size::pt(340.)).gap_2().children(self.asks.iter().map(|a| {
             let id = a["id"].as_u64().unwrap_or(0);
             let kind = a["kind"].as_str().unwrap_or("confirm").to_string();
             let text = a["text"].as_str().unwrap_or_default();
@@ -2074,12 +2086,12 @@ impl RemoteView {
     fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.owner();
         self.mic &= self.feature("mic") || self.feature("mic_install");
-        if self.talking && self.can_talk() {
+        if self.talking.is_some() && self.can_talk() {
             self.session.control(json!({ "t": "voice", "on": true }));
         } else {
-            self.talking = false;
+            self.talking = None;
         }
-        if self.mic || self.talking {
+        if self.mic || self.talking.is_some() {
             self.sync_mic();
         }
         if self.camera && owner && self.feature("camera") {
@@ -2102,14 +2114,14 @@ impl RemoteView {
 
     /// The microphone runs for apps there, or for a call.
     fn sync_mic(&self) {
-        self.session.mic(self.mic || self.talking);
+        self.session.mic(self.mic || self.talking.is_some());
     }
 
     fn set_talking(&mut self, on: bool) {
-        if self.talking == on {
+        if self.talking.is_some() == on {
             return;
         }
-        self.talking = on;
+        self.talking = on.then(std::time::Instant::now);
         self.session.control(json!({ "t": "voice", "on": on }));
         if on && !self.session.viewer.audio_on.load(Ordering::Relaxed) {
             self.session.audio(true);
@@ -2126,6 +2138,33 @@ impl RemoteView {
             release(old, window, cx);
         }
         cx.notify();
+    }
+
+    /// A call with the person there: how long it's been, and the way out of it.
+    fn call_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let theme = cx.theme().clone();
+        self.talking.map(|since| {
+            h_flex()
+                .occlude()
+                .items_center()
+                .gap_2()
+                .pl_3()
+                .pr_1()
+                .py_1()
+                .rounded_full()
+                .bg(theme.popover)
+                .border_1()
+                .border_color(theme.border)
+                .shadow_lg()
+                .text_sm()
+                .child(ui::dot(theme.success))
+                .child(div().font_weight(FontWeight::MEDIUM).child("On a call"))
+                .child(div().text_color(theme.muted_foreground).child(crate::voice::clock(since.elapsed().as_secs())))
+                .child(Button::new("call-end").xsmall().danger().icon(I::PhoneOff).label("Hang up").on_click(cx.listener(|v, _, _, cx| {
+                    v.set_talking(false);
+                    cx.notify();
+                })))
+        })
     }
 
     /// The computer's camera, in a small window over the picture.
@@ -2354,7 +2393,7 @@ impl RemoteView {
         let owner = self.owner();
         let mut call = Vec::new();
         if self.can_talk() {
-            call.push(SheetRow::new("Talk", "With the person at the computer", Trail::Switch(self.talking), |v, _, _| v.set_talking(!v.talking)));
+            call.push(SheetRow::new("Talk", "With the person at the computer", Trail::Switch(self.talking.is_some()), |v, _, _| v.set_talking(v.talking.is_none())));
         }
         if owner && self.feature("camera") {
             call.push(SheetRow::new("Camera", "See the computer's camera", Trail::Switch(self.camera), |v, window, cx| v.set_camera(!v.camera, window, cx)));
@@ -2610,9 +2649,19 @@ impl Render for RemoteView {
         let (over, below) = if full { (strip, None) } else { (None, strip) };
         area = area.children(over.map(|s| div().occlude().absolute().bottom_0().left_0().right_0().child(s)));
 
-        // An agent's questions, for the owner.
-        if !self.asks.is_empty() {
-            area = area.child(self.agent_asks(cx));
+        // A call, and an agent's questions (for the owner).
+        if self.talking.is_some() || !self.asks.is_empty() {
+            area = area.child(
+                v_flex()
+                    .absolute()
+                    .top_3()
+                    .left_3()
+                    .when(bar, |d| d.mt(super::text_size::pt(BAR)))
+                    .items_start()
+                    .gap_2()
+                    .children(self.call_bar(cx))
+                    .when(!self.asks.is_empty(), |d| d.child(self.agent_asks(cx))),
+            );
         }
         if self.drawing {
             area = area.child(self.pens(cx));
