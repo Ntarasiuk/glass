@@ -11,6 +11,10 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use tokio::sync::mpsc;
+
+use crate::control::ServerMsg;
+
 /// Half a second either way: more is a delay worth dropping.
 const MAX_QUEUED: usize = glass_proto::AUDIO_SAMPLE_RATE as usize / 2;
 
@@ -21,6 +25,11 @@ static HEARD: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 /// Sessions in a call.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
+/// The microphone gave something other than pure silence in this call. A microphone macOS
+/// won't let Glass hear gives exact zeros, with no error; so does a muted one.
+static SOUND: AtomicBool = AtomicBool::new(false);
+/// How long a microphone may give nothing at all before the viewer is told.
+const SILENT_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
 
 pub fn supported() -> bool {
     crate::testmode::enabled() || cfg!(target_os = "macos")
@@ -41,6 +50,15 @@ fn push(q: &Mutex<VecDeque<f32>>, samples: impl Iterator<Item = f32>) {
 /// The viewer's voice (mono s16 LE at 48 kHz), for the speakers.
 pub fn play(pcm: &[u8]) {
     push(&SPEAK, pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0));
+}
+
+/// The microphone's sound (mono), on its way to viewers.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn hear(samples: &[f32]) {
+    if samples.iter().any(|s| *s != 0.0) {
+        SOUND.store(true, Ordering::Relaxed);
+    }
+    push(&HEARD, samples.iter().copied());
 }
 
 /// Adds this computer's microphone to `samples` (interleaved, `channels` per frame) on
@@ -70,18 +88,21 @@ pub struct Session {
     /// The session's KIND_MIC datagrams are wanted (the viewer's voice).
     flag: std::sync::Arc<AtomicBool>,
     who: String,
+    /// Waits to say that nothing is coming from the microphone.
+    check: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Session {
     pub fn new(flag: std::sync::Arc<AtomicBool>, who: String) -> Self {
-        Self { on: false, flag, who }
+        Self { on: false, flag, who, check: None }
     }
 
     pub fn on(&self) -> bool {
         self.on
     }
 
-    pub fn set(&mut self, on: bool) -> anyhow::Result<()> {
+    /// `tx`: where the viewer is told why it hears nobody.
+    pub fn set(&mut self, on: bool, tx: mpsc::UnboundedSender<ServerMsg>) -> anyhow::Result<()> {
         if on == self.on {
             return Ok(());
         }
@@ -94,7 +115,26 @@ impl Session {
                 return Err(e);
             }
             crate::notify::notify("Glass", &format!("{} is talking with you. Your microphone is on until they hang up.", self.who));
+            if !crate::testmode::enabled() {
+                self.check = Some(tokio::spawn(async move {
+                    if let Some(msg) = asking() {
+                        let _ = tx.send(ServerMsg::Notice { msg });
+                        while asking().is_some() {
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        }
+                    }
+                    tokio::time::sleep(SILENT_AFTER).await;
+                    if !SOUND.load(Ordering::Relaxed) {
+                        let msg = silent();
+                        tracing::warn!("voice: {msg}");
+                        let _ = tx.send(ServerMsg::Error { msg });
+                    }
+                }));
+            }
         } else {
+            if let Some(check) = self.check.take() {
+                check.abort();
+            }
             if CALLS.fetch_sub(1, Ordering::SeqCst) == 1 {
                 stop();
             }
@@ -110,12 +150,37 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         if self.on {
-            let _ = self.set(false);
+            let _ = self.set(false, mpsc::unbounded_channel().0);
         }
     }
 }
 
+/// While macOS asks the person at the computer to allow its microphone.
+fn asking() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    if mac::permission() == objc2_av_foundation::AVAuthorizationStatus::NotDetermined {
+        return Some("They can hear you. You'll hear them once they allow the microphone on that Mac, which is asking now.".into());
+    }
+    None
+}
+
+/// Why nothing comes from the microphone.
+fn silent() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_av_foundation::AVAuthorizationStatus;
+        if [AVAuthorizationStatus::Denied, AVAuthorizationStatus::Restricted].contains(&mac::permission()) {
+            return "They can hear you, but Glass isn't allowed to use that Mac's microphone. Turn it on there in System Settings → Privacy & Security → Microphone, then call again.".into();
+        }
+        if let Some(name) = mac::microphone() {
+            return format!("They can hear you, but that Mac's microphone ({name}) is silent. It may be muted, its lid may be closed, or another one may need choosing there in System Settings → Sound → Input.");
+        }
+    }
+    "They can hear you, but no sound is coming from that computer's microphone.".into()
+}
+
 fn start() -> anyhow::Result<()> {
+    SOUND.store(false, Ordering::Relaxed);
     SPEAK.lock().unwrap_or_else(|e| e.into_inner()).clear();
     HEARD.lock().unwrap_or_else(|e| e.into_inner()).clear();
     if crate::testmode::enabled() {
@@ -147,6 +212,7 @@ mod mac {
     use std::sync::Mutex;
 
     use anyhow::{Result, ensure};
+    use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice, AVMediaTypeAudio};
 
     #[repr(C)]
     struct ComponentDescription {
@@ -230,7 +296,48 @@ mod mac {
         check(unsafe { AudioUnitSetProperty(unit, id, scope, element, (value as *const T).cast(), size_of::<T>() as u32) }, what)
     }
 
+    /// Whether macOS lets Glass hear the microphone.
+    pub fn permission() -> AVAuthorizationStatus {
+        let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return AVAuthorizationStatus::Authorized };
+        unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) }
+    }
+
+    /// The default input's name.
+    pub fn microphone() -> Option<String> {
+        let device = unsafe { AVCaptureDevice::defaultDeviceWithMediaType(AVMediaTypeAudio?) }?;
+        Some(unsafe { device.localizedName() }.to_string())
+    }
+
+    /// Asks the person at the computer to allow the microphone, if nobody has yet. A unit
+    /// started before they answer may stay silent, so it's started again when they do.
+    fn ask() {
+        let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return };
+        if permission() != AVAuthorizationStatus::NotDetermined {
+            return;
+        }
+        let answer = block2::RcBlock::new(|ok: objc2::runtime::Bool| {
+            tracing::info!("voice: microphone {}", if ok.as_bool() { "allowed" } else { "not allowed" });
+            if ok.as_bool() && super::active() {
+                stop();
+                if let Err(e) = open() {
+                    tracing::warn!("voice: {e:#}");
+                }
+                // They hung up meanwhile: it mustn't stay on.
+                if !super::active() {
+                    stop();
+                }
+            }
+        });
+        unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &answer) };
+    }
+
     pub fn start() -> Result<()> {
+        open()?;
+        ask();
+        Ok(())
+    }
+
+    fn open() -> Result<()> {
         let mut running = UNIT.lock().unwrap();
         if running.is_some() {
             return Ok(());
@@ -305,7 +412,7 @@ mod mac {
             let mut list = BufferList { count: 1, buffers: [Buffer { channels: 1, size: frames * 4, data: buf.as_mut_ptr().cast() }] };
             let status = unsafe { AudioUnitRender(unit, flags, ts, super::mac::MIC, frames, &mut list) };
             if status == 0 {
-                super::push(&super::HEARD, buf.iter().copied());
+                super::hear(buf);
                 if let Some(f) = super::ON_HEARD.get() {
                     f();
                 }
@@ -313,6 +420,13 @@ mod mac {
             status
         })
     }
+}
+
+/// A call with `samples` waiting from the microphone, for the sound path's test.
+#[cfg(all(test, target_os = "macos"))]
+pub fn pretend(samples: &[f32]) {
+    ON.store(!samples.is_empty(), Ordering::Relaxed);
+    hear(samples);
 }
 
 #[cfg(all(test, target_os = "macos"))]

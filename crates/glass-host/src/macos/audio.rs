@@ -151,3 +151,22 @@ unsafe fn to_interleaved_s16(sample: &CMSampleBuffer) -> Option<(Vec<i16>, usize
     }
     Some((out, channels))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// In a call on a quiet computer, its microphone still goes out to viewers.
+    #[test]
+    fn a_calls_microphone_goes_out_with_the_sound() {
+        let (tx, mut rx) = tokio::sync::broadcast::channel(64);
+        let mut p = Packetizer::new(tx);
+        p.last = std::time::Instant::now().checked_sub(std::time::Duration::from_millis(50));
+        crate::voice::pretend(&vec![0.5; 480]);
+        p.fill_silence();
+        crate::voice::pretend(&[]);
+        let packet = rx.try_recv().expect("a packet");
+        let sample = i16::from_le_bytes(packet[glass_proto::AUDIO_HEADER_LEN..][..2].try_into().unwrap());
+        assert!((sample - 16383).abs() < 2, "the microphone at half volume, not {sample}");
+    }
+}
