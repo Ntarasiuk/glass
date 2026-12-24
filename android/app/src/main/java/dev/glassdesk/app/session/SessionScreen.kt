@@ -81,6 +81,8 @@ class SessionScreenState {
     var status by mutableStateOf("connecting")
     var message by mutableStateOf("")
     var needsToken by mutableStateOf(false)
+    /** The passkey didn't do here: the browser may have another. */
+    var offerBrowser by mutableStateOf(false)
     /** There's a picture to see, even if it's the last one there was. */
     var picture by mutableStateOf(false)
     var mac by mutableStateOf(false)
@@ -106,6 +108,7 @@ class SessionScreenState {
         status = "connecting"
         message = ""
         needsToken = false
+        offerBrowser = false
         picture = false
         held = emptyList()
     }
@@ -214,7 +217,10 @@ private fun TokenDialog(s: SessionScreenState, actions: SessionActions) {
             }
         },
         confirmButton = { Button({ go() }, enabled = token.text.isNotBlank()) { Text("Connect") } },
-        dismissButton = { TextButton(actions.leave) { Text("Cancel") } },
+        dismissButton = {
+            if (s.offerBrowser) TextButton(actions.retry) { Text("Use your browser") }
+            TextButton(actions.leave) { Text("Cancel") }
+        },
     )
 }
 

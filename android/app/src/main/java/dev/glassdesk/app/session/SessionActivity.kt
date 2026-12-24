@@ -72,7 +72,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
     private var said: Job? = null
     /** Waiting for the passkey. */
     private var asking: Job? = null
-    /** It was closed without one, which may not be on this phone: the browser asks the next time. */
+    /** It didn't do here (closed, or the computer didn't take it): the browser asks when this one is tried again. */
     private var askInBrowser = false
     /** It got as far as showing the computer. */
     private var wasLive = false
@@ -155,6 +155,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
     private fun connect(intent: Intent) {
         target = JSONObject(intent.getStringExtra(TARGET) ?: return finish())
         screen.name = intent.getStringExtra(NAME).orEmpty()
+        askInBrowser = false
         start()
     }
 
@@ -207,7 +208,9 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
         }
         screen.display = n.opt("display")?.toString().orEmpty()
 
-        if (!n.isNull("passkey")) {
+        // Let in, or it stopped waiting: nothing left to say yes to.
+        if (status == "live" || status == "refused") asking?.cancel()
+        if (!n.isNull("passkey") && status == "connecting") {
             val p = n.getJSONObject("passkey")
             val takes = p.getJSONArray("origins")
             // The computer takes this app's word for the passkey, or only the website's.
@@ -236,21 +239,22 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
                 when (val answer = askPasskey(this@SessionActivity, o.getJSONObject("options").toString())) {
                     is Answer.Signed -> withContext(Dispatchers.IO) { ok(Native.openWith(id, o.getString("cmd"), answer.json)) }
                     Answer.UseBrowser -> page(url)
-                    Answer.Cancelled -> {
-                        askInBrowser = true
-                        refused("It opens with your passkey. Try again to use it in your browser.")
-                    }
+                    Answer.Cancelled -> notHere("It opens with your passkey, or its access token.")
                 }
             } catch (e: GlassException) {
-                refused(e.message!!)
+                notHere(e.message!!)
             }
         }
     }
 
-    private fun refused(why: String) {
+    /** No passkey from this app: the computer's access token still gets in, and the browser may. */
+    private fun notHere(why: String) {
         end()
+        askInBrowser = true
         screen.status = "refused"
         screen.message = why
+        screen.needsToken = true
+        screen.offerBrowser = true
     }
 
     private fun live(computer: String, os: String) {

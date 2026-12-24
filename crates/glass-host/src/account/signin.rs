@@ -158,8 +158,8 @@ pub fn open_command(host: &str, hash: &str) -> Result<(String, Value)> {
 pub fn open_computer(host: &str, cmd: &str, answer: &Value) -> Result<()> {
     let (base, token) = session().context("Sign in first.")?;
     let mut reply = ureq::Agent::config_builder()
-        // The computer has a while to answer.
-        .timeout_global(Some(Duration::from_secs(40)))
+        // The site gives the computer 70 s to answer, and says so when it doesn't.
+        .timeout_global(Some(Duration::from_secs(80)))
         .http_status_as_error(false)
         .build()
         .new_agent()

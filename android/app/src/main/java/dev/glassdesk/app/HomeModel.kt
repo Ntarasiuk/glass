@@ -54,6 +54,8 @@ sealed interface Event {
 private const val REFRESH_MS = 15_000L
 /** How long Tailscale gets to turn on by itself before it's opened. */
 private const val TURN_ON_MS = 5_000L
+/** How long the site takes an answer for. */
+private const val PASSKEY_MS = 300_000L
 
 class HomeModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -238,6 +240,8 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
     fun signInBrowser() = signIn(true)
 
     private fun signIn(browser: Boolean) {
+        // The passkey's sheet is on its way.
+        if (state.value.signingIn && !state.value.inBrowser) return
         signIn?.cancel()
         signIn = viewModelScope.launch {
             state.update { it.copy(signingIn = true) }
@@ -251,9 +255,12 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
                 lookAtAccount()
                 lookOnTailnet()
             } catch (e: GlassException) {
+                // That passkey may be for an account that's gone: the website can say so, and make another.
+                if (!browser) state.update { it.copy(offerBrowser = true) }
                 out.send(Event.Say(e.message!!))
             } finally {
-                state.update { it.copy(signingIn = false, inBrowser = false) }
+                // Unless it was started over since.
+                if (signIn == coroutineContext[Job]) state.update { it.copy(signingIn = false, inBrowser = false) }
             }
         }
     }
@@ -268,7 +275,7 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
         }
         val answer = CompletableDeferred<Answer>()
         out.send(Event.AskPasskey(options.toString(), answer))
-        return answer.await()
+        return withTimeoutOrNull(PASSKEY_MS) { answer.await() } ?: Answer.Cancelled
     }
 
     /** Signs in on the website, which also makes new accounts. */
