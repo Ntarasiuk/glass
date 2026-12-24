@@ -2,6 +2,13 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### The Glass app
+
+- **Full screen keeps the toolbar a click away.** It hid every button but the one to leave, so there was no way to switch screens. A small tab at the top right now brings back the toolbar and the display previews, over the picture; click the picture to put them away.
+- **The toolbar has what the browser's has:** switching machines, Mac shortcuts (and your own), talking with the person there, their camera, chats with Claude Code or Codex, forwarded ports and hiding the toolbar, plus Low data under Displays and the console under **…**.
+
 ## 0.26.0
 
 December 23, 2026

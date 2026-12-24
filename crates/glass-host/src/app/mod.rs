@@ -18,6 +18,8 @@ mod prefs;
 #[cfg(any(target_os = "macos", windows))]
 mod remote;
 #[cfg(any(target_os = "macos", windows))]
+mod remote_chats;
+#[cfg(any(target_os = "macos", windows))]
 mod remote_term;
 mod sessions;
 mod setup;
@@ -265,6 +267,13 @@ const SIGN_IN_POLL: Duration = Duration::from_secs(2);
 
 struct StoreHandle(Entity<Store>);
 impl Global for StoreHandle {}
+
+#[cfg(any(target_os = "macos", windows))]
+impl StoreHandle {
+    fn get(cx: &App) -> Entity<Store> {
+        cx.global::<StoreHandle>().0.clone()
+    }
+}
 
 impl Store {
     fn new(rt: tokio::runtime::Handle, cx: &mut Context<Self>) -> Self {
@@ -811,7 +820,9 @@ impl GlassApp {
             this.remotes.retain(|(v, _)| v != view);
             this.connect(target, window, cx);
         });
-        self.remotes.push((view, vec![sub, again]));
+        // The Machines menu in the viewer's own toolbar.
+        let go = cx.subscribe_in(&view, window, |this, _, to: &remote::Go, window, cx| this.connect(to.0.clone(), window, cx));
+        self.remotes.push((view, vec![sub, again, go]));
         self.show_remote(Some(self.remotes.len() - 1), window, cx);
     }
 
@@ -819,9 +830,16 @@ impl GlassApp {
     #[cfg(any(target_os = "macos", windows))]
     fn show_remote(&mut self, which: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.showing = which.filter(|&i| i < self.remotes.len());
+        // Full screen goes along to the one that's shown.
+        let full = self.remotes.iter().any(|(v, _)| v.read(cx).full_screen());
+        let open: Vec<_> = self.remotes.iter().map(|(v, _)| (v.read(cx).summary().0, v.read(cx).target().clone())).collect();
         for (i, (v, _)) in self.remotes.iter().enumerate() {
             let on = Some(i) == self.showing;
-            v.update(cx, |v, cx| v.set_visible(on, window, cx));
+            let others = open.iter().filter(|(_, t)| t.dns != open[i].1.dns).cloned().collect();
+            v.update(cx, |v, cx| {
+                v.carry(full && on, others);
+                v.set_visible(on, window, cx);
+            });
         }
         if self.showing.is_none() {
             window.set_window_title("Glass");
