@@ -180,6 +180,8 @@ class Gestures(private val view: Viewport, private val out: Pointer, private val
             else if (along >= apart && along > SLOP * dp) two = Two.Scroll
             // With a pointer to follow, the view moves by itself.
             if (!trackpad && two != Two.Undecided && fingers.size > 2 && view.zoom > 1f) two = Two.Pan
+            // What scrolls is what's under the pointer, and the computer's own may be elsewhere.
+            if (two == Two.Scroll) out.move(x, y)
         }
         when (two) {
             Two.Zoom -> {

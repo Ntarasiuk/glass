@@ -245,6 +245,16 @@ impl Viewer {
         }
     }
 
+    /// What every new session is told again. Kept as it's said, not as it's sent: what's
+    /// said while disconnected is never sent.
+    fn remember(&self, msg: &Value) {
+        match msg["t"].as_str() {
+            Some("viewport") => *self.viewport.lock().unwrap() = Some(msg.clone()),
+            Some("video") => self.video_on.store(msg["on"] != false, Ordering::Relaxed),
+            _ => {}
+        }
+    }
+
     pub fn status(&self) -> Status {
         self.status.lock().unwrap().clone()
     }
@@ -291,6 +301,11 @@ impl Viewer {
         live.decoded += 1;
         if let Some(ms) = latency_ms {
             live.note_latency(ms);
+        }
+        drop(live);
+        // The first one there: the app takes down what it showed instead.
+        if !self.screen.drawn.swap(true, Ordering::Relaxed) {
+            self.wake();
         }
     }
 
@@ -396,13 +411,15 @@ impl Session {
 
     /// Sends control messages from elsewhere (menus).
     pub fn control_sender(&self) -> impl Fn(Value) + Send + 'static {
-        let tx = self.tx.clone();
+        let (tx, viewer) = (self.tx.clone(), self.viewer.clone());
         move |v| {
+            viewer.remember(&v);
             let _ = tx.send(net::Out::Control(v));
         }
     }
 
     pub fn control(&self, msg: Value) {
+        self.viewer.remember(&msg);
         let _ = self.tx.send(net::Out::Control(msg));
     }
 

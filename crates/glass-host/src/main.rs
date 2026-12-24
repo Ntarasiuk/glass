@@ -1798,14 +1798,18 @@ async fn run_host(args: Args) -> Result<()> {
     // Once a second: restart any capture that ended, and re-share the bitrate between
     // displays by activity.
     {
-        let video = shared.video.clone();
+        let shared = shared.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
             loop {
                 tick.tick().await;
-                let v = video.clone();
-                let _ = tokio::task::spawn_blocking(move || v.heal()).await;
-                video.rebalance();
+                let s = shared.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    s.video.heal();
+                    server::follow_capture(&s);
+                })
+                .await;
+                shared.video.rebalance();
             }
         });
     }

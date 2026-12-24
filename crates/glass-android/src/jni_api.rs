@@ -255,7 +255,8 @@ extern "system" fn Java_dev_glassdesk_app_Native_next(mut env: JNIEnv, _: JObjec
         "width": live.width,
         "height": live.height,
         "pointsWidth": v.streams().first().map(|s| s.points_width),
-        "stats": { "fps": live.fps.round(), "ms": live.latency_ms.round(), "rtt": live.rtt_ms.round(), "mbps": live.mbps, "frames": live.decoded },
+        "picture": v.screen.drawn.load(Ordering::Relaxed),
+        "stats": { "fps": live.fps.round(), "ms": live.latency_ms.round(), "rtt": live.rtt_ms.round(), "mbps": live.mbps },
         "display": v.streams().first().map(|s| s.display),
         "displays": v.displays().iter().map(|d| json!({ "id": d["id"], "name": d["name"], "width": d["width"], "height": d["height"] })).collect::<Vec<_>>(),
         "inbox": inbox,
@@ -328,12 +329,18 @@ extern "system" fn Java_dev_glassdesk_app_Native_key(_: JNIEnv, _: JObject, id: 
     s.input(if down != 0 { InputEvent::KeyDown { keycode } } else { InputEvent::KeyUp { keycode } });
 }
 
-/// Types text: key by key where every character has a key (shortcuts and games see those),
-/// otherwise as it is.
+/// Types text. On a Mac as it is, whatever its keyboard: keys would go through its layout,
+/// or be composed into something else by its input method (Pinyin, say). With keys held
+/// (`chord`) and on other computers, key by key where every character has one.
 #[unsafe(no_mangle)]
-extern "system" fn Java_dev_glassdesk_app_Native_type(mut env: JNIEnv, _: JObject, id: jlong, what: JString) {
+extern "system" fn Java_dev_glassdesk_app_Native_type(mut env: JNIEnv, _: JObject, id: jlong, what: JString, chord: jboolean) {
     let what = text(&mut env, &what);
     let Some(s) = session(id) else { return };
+    let mac = s.viewer.welcome().is_some_and(|w| w["host_os"] == "macos");
+    // Return and Tab do things rather than write.
+    if mac && chord == 0 && !what.contains(['\n', '\t']) {
+        return s.text(&what);
+    }
     let Some(typed) = what.chars().map(keys::for_char).collect::<Option<Vec<_>>>() else {
         return s.text(&what);
     };
