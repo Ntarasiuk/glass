@@ -176,6 +176,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
 
     private fun on(n: JSONObject) {
         val status = n.getString("status")
+        val back = status == "live" && screen.status != "live"
         screen.status = status
         screen.message = n.optString("msg")
         screen.needsToken = status == "refused" && n.optBoolean("needsToken")
@@ -183,8 +184,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
         if (!n.isNull("os")) screen.windows = n.getString("os") == "windows"
         screen.canInput = n.optBoolean("input", true)
         val stats = n.getJSONObject("stats")
-        val frames = stats.optLong("frames")
-        screen.picture = frames > 0
+        screen.picture = n.optBoolean("picture")
         screen.latency = if (status == "live") stats.optInt("rtt") else 0
         screen.fps = stats.optInt("fps")
         if (!n.isNull("pointsWidth")) view.pointsWidth = n.getDouble("pointsWidth").toFloat()
@@ -202,6 +202,8 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
             openPage(this, n.getString("passkeyUrl"))
         }
         if (!n.isNull("confirm")) confirm(n.getString("confirm"))
+        // Each connection is asked anew.
+        if (back) Native.control(session, """{"t":"watchTextFocus","on":true}""")
         if (status == "live" && !wasLive) live(n.optString("computer"), if (n.isNull("os")) "" else n.getString("os"))
         val inbox = n.getJSONArray("inbox")
         for (i in 0 until inbox.length()) got(inbox.getJSONObject(i))
@@ -213,7 +215,6 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
         store.opened(target, screen.name, os)
         // Up since the token was typed.
         view.keyboard(false)
-        Native.control(session, """{"t":"watchTextFocus","on":true}""")
         if (pageOpen) {
             pageOpen = false
             backTo(this)
@@ -364,7 +365,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
 
     override fun pointer(kind: Int, button: Int, a: Float, b: Float) = Native.pointer(session, kind, button, a, b)
     override fun key(keycode: Int, down: Boolean) = Native.key(session, keycode, down)
-    override fun type(text: String) = Native.type(session, text)
+    override fun type(text: String, chord: Boolean) = Native.type(session, text, chord)
 
     override fun shownAt(width: Int, height: Int) =
         Native.control(session, """{"t":"viewport","streams":[[$width,$height]]}""")

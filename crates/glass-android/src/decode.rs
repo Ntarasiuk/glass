@@ -24,6 +24,9 @@ const OUTPUT_WAIT: Duration = Duration::from_millis(2);
 const IDLE: Duration = Duration::from_millis(150);
 /// The decoder has had no room for this long: it's stuck.
 const STUCK: Duration = Duration::from_millis(1500);
+/// Nothing drawn on a new Surface, or by a new decoder, for this long: it needs another
+/// whole picture. (Some decoders hold the first until there's a second, or fail over it.)
+const BLANK: Duration = Duration::from_millis(1500);
 /// Room for the biggest frame (a keyframe of a detailed 4K screen).
 const MAX_INPUT: i32 = 6 << 20;
 
@@ -36,6 +39,8 @@ impl<F: Fn(u32, Duration, Option<f64>) + Send + 'static> Done for F {}
 #[derive(Default)]
 pub struct Screen {
     now: Mutex<Now>,
+    /// There's a picture on the Surface. (Not in `now`: that's held while a decoder ends.)
+    pub drawn: AtomicBool,
 }
 
 #[derive(Default)]
@@ -43,6 +48,8 @@ struct Now {
     // (Dropped in this order: the decoder is done with the window before it's let go.)
     decoder: Option<Decoder>,
     window: Option<NativeWindow>,
+    /// When it got this window.
+    since: Option<Instant>,
 }
 
 impl Screen {
@@ -51,7 +58,21 @@ impl Screen {
     pub fn set_window(&self, window: Option<NativeWindow>) {
         let mut now = self.now.lock().unwrap();
         now.decoder = None;
+        now.since = window.is_some().then(Instant::now);
         now.window = window;
+        self.drawn.store(false, Ordering::Relaxed);
+    }
+
+    /// There's a Surface to show the video on, and what it was sent didn't get there.
+    pub fn blank(&self) -> bool {
+        let now = self.now.lock().unwrap();
+        let since = match &now.decoder {
+            Some(d) if d.failed.load(Ordering::Relaxed) => return true,
+            Some(d) if d.drew.load(Ordering::Relaxed) => return false,
+            Some(d) => Some(d.since),
+            None => now.since,
+        };
+        since.is_some_and(|t| t.elapsed() > BLANK)
     }
 
     /// Hands a frame to the decoder. False when it can't be shown and a keyframe is needed.
@@ -97,6 +118,9 @@ struct Decoder {
     sets: Vec<Vec<u8>>,
     frames: Sender<Sent>,
     failed: Arc<AtomicBool>,
+    /// It put a picture on the Surface.
+    drew: Arc<AtomicBool>,
+    since: Instant,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -123,6 +147,12 @@ impl Decoder {
         let (frames, rx) = channel();
         let (failed, stop) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (failing, stopping) = (failed.clone(), stop.clone());
+        let drew = Arc::new(AtomicBool::new(false));
+        let drawing = drew.clone();
+        let done = move |id: u32, waited: Duration, age: Option<f64>| {
+            drawing.store(true, Ordering::Relaxed);
+            done(id, waited, age);
+        };
         let thread = std::thread::Builder::new().name("glass-decode".into()).spawn(move || {
             // Dropped after the codec that draws on it.
             let _window = window;
@@ -133,7 +163,7 @@ impl Decoder {
             }
             let _ = codec.get().stop();
         })?;
-        Ok(Self { sets, frames, failed, stop, thread: Some(thread) })
+        Ok(Self { sets, frames, failed, drew, since: Instant::now(), stop, thread: Some(thread) })
     }
 }
 

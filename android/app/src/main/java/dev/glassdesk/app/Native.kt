@@ -43,7 +43,7 @@ object Native {
     external fun sound(session: Long, on: Boolean)
     external fun pointer(session: Long, kind: Int, button: Int, a: Float, b: Float)
     external fun key(session: Long, keycode: Int, down: Boolean)
-    external fun type(session: Long, text: String)
+    external fun type(session: Long, text: String, chord: Boolean)
 }
 
 /** The native side's answer to something that can fail. */

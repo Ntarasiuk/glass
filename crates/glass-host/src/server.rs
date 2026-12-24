@@ -850,10 +850,13 @@ enum Capture {
 
 impl FirstSize {
     /// Captures the screen for this viewer (once; not after it has left).
-    fn capture(&self, video: &Arc<dyn VideoSource>) {
+    fn capture(&self, shared: &Arc<Shared>) {
         let mut capture = self.1.lock().unwrap();
         if matches!(*capture, Capture::NotYet) {
-            *capture = Capture::Held(crate::media::hold_capture(video.clone()));
+            *capture = Capture::Held(crate::media::hold_capture(shared.video.clone()));
+            // Right after it has started, which happens there too.
+            let shared = shared.clone();
+            crate::media::reconfigure(move || follow_capture(&shared));
         }
     }
 
@@ -1577,7 +1580,7 @@ async fn control(
         tokio::spawn(async move {
             tokio::time::sleep(FIRST_VIEWPORT_WAIT).await;
             if sized.give_up_waiting() {
-                sized.capture(&shared.video);
+                sized.capture(&shared);
                 if keyed.load(Ordering::Relaxed) == 0 {
                     shared.video.request_keyframe(None);
                 }
@@ -1906,7 +1909,7 @@ async fn control(
                     // Frames may go out from here. A new size's restart has just made a
                     // keyframe, which they missed: ask for one in the size now in force.
                     ctx.sized.settle();
-                    ctx.sized.capture(&shared.video);
+                    ctx.sized.capture(&shared);
                     shared.video.request_keyframe(None);
                 } else {
                     crate::resolution::set(viewport_id, Some(streams));
@@ -2995,14 +2998,14 @@ fn end_app(session: u64, shared: Arc<Shared>) {
 static WINDOW_WATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// One layout change at a time, so what's captured, what input maps to and what viewers were
-/// told all end up describing the same one.
-static LAYOUT: Mutex<()> = Mutex::new(());
+/// told all end up describing the same one. Holds the displays the last two know.
+static LAYOUT: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 /// Changes what's streamed, and all that goes with it. `Some`: done, with the new generation
 /// of [`WINDOW_WATCH`]. `None`: `only_at` was given and the layout has changed since then, so
 /// that change stands. Blocks on capture.
 fn apply_layout(shared: &Shared, layout: Layout, only_at: Option<u64>) -> Result<Option<u64>> {
-    let _one = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut known = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
     if only_at.is_some_and(|at| WINDOW_WATCH.load(Ordering::Relaxed) != at) {
         return Ok(None);
     }
@@ -3019,10 +3022,30 @@ fn apply_layout(shared: &Shared, layout: Layout, only_at: Option<u64>) -> Result
         };
         injector.set_window_rect(rect);
     }
+    *known = ids;
     let generation = WINDOW_WATCH.fetch_add(1, Ordering::Relaxed) + 1;
     let displays = shared.video.displays().ok();
     let _ = shared.events.send(ServerMsg::Layout { streams, displays });
     Ok(Some(generation))
+}
+
+/// Capture that starts again may show another display than before: another is the main one
+/// now, or the one it showed is gone. Nobody asked for that change, so input would go on
+/// landing on the old display (a tap on the picture clicks somewhere unseen): this has input
+/// and viewers follow. Blocks.
+pub fn follow_capture(shared: &Shared) {
+    let mut known = LAYOUT.lock().unwrap_or_else(|e| e.into_inner());
+    let streams = shared.video.streams();
+    let ids: Vec<u32> = streams.iter().map(|d| d.id).collect();
+    if ids.is_empty() || *known == ids {
+        return;
+    }
+    info!("capture shows displays {ids:?} now (was {known:?})");
+    shared.injector.lock().unwrap().set_displays(&ids);
+    *known = ids;
+    WINDOW_WATCH.fetch_add(1, Ordering::Relaxed);
+    let displays = shared.video.displays().ok();
+    let _ = shared.events.send(ServerMsg::Layout { streams, displays });
 }
 
 /// While a window is streamed: follow it when it moves (input mapping), and go back to the
@@ -4124,6 +4147,69 @@ mod tests {
         // A viewer that can't use parity gets none.
         late.sent(0, 4, true, None, t0);
         assert_eq!(late.due(), None);
+    }
+
+    #[test]
+    fn input_and_viewers_follow_capture_to_another_display() {
+        use crate::media::DisplayInfo;
+        struct Screens(Mutex<u32>);
+        fn screen(id: u32) -> DisplayInfo {
+            DisplayInfo { id, width: 100, height: 100, x: 0.0, y: 0.0, points_width: 100.0, points_height: 100.0, main: true, builtin: false }
+        }
+        impl VideoSource for Screens {
+            fn streams(&self) -> Vec<DisplayInfo> {
+                vec![screen(*self.0.lock().unwrap())]
+            }
+            fn request_keyframe(&self, _: Option<u8>) {}
+            fn set_layout(&self, _: Layout) -> Result<Vec<DisplayInfo>> {
+                Ok(self.streams())
+            }
+            fn displays(&self) -> Result<Vec<DisplayInfo>> {
+                Ok(self.streams())
+            }
+            fn set_bitrate(&self, _: u32) {}
+        }
+        struct Input(Arc<Mutex<Vec<Vec<u32>>>>);
+        impl InputSink for Input {
+            fn handle(&mut self, _: InputEvent) {}
+            fn paste(&mut self) {}
+            fn release_all(&mut self) {}
+            fn set_displays(&mut self, displays: &[u32]) {
+                self.0.lock().unwrap().push(displays.to_vec());
+            }
+            fn move_on_display(&mut self, _: u32, _: f32, _: f32) {}
+        }
+        struct NoClipboard;
+        impl Clipboard for NoClipboard {
+            fn set_text(&self, _: &str) {}
+        }
+        let video = Arc::new(Screens(Mutex::new(7)));
+        let mapped = Arc::new(Mutex::new(Vec::new()));
+        let (events, mut told) = broadcast::channel(8);
+        let shared = Shared {
+            frames: broadcast::channel(1).0,
+            injector: Mutex::new(Box::new(Input(mapped.clone()))),
+            video: video.clone(),
+            clipboard: Arc::new(NoClipboard),
+            events,
+            token_file: PathBuf::new(),
+            auth_failures: Mutex::default(),
+            tailnet_owner: tailscale::TailnetOwner::unknown(),
+            audio: broadcast::channel(1).0,
+            rate: Mutex::new(crate::rate::RateControl::new(1_000_000)),
+        };
+        apply_layout(&shared, Layout::Single(None), None).unwrap();
+        assert!(matches!(told.try_recv(), Ok(ServerMsg::Layout { .. })));
+        follow_capture(&shared);
+        assert_eq!(*mapped.lock().unwrap(), [[7]], "nothing changed");
+        assert!(told.try_recv().is_err());
+        // Nobody was viewing, and another display became the main one.
+        *video.0.lock().unwrap() = 9;
+        follow_capture(&shared);
+        follow_capture(&shared);
+        assert_eq!(*mapped.lock().unwrap(), [[7], [9]]);
+        assert!(matches!(told.try_recv(), Ok(ServerMsg::Layout { streams, .. }) if streams[0].id == 9));
+        assert!(told.try_recv().is_err(), "said once");
     }
 
     #[test]

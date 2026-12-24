@@ -83,7 +83,7 @@ class GesturesTest {
         g.move(f(400 to 900, 500 to 900), now)
         assertEquals(100f, scrolled, 0.01f)
         g.up(emptyList(), now)
-        assertTrue(done.isEmpty())
+        assertEquals("scrolls where the pointer is shown", listOf("move"), done)
     }
 
     @Test fun pinchZoomsAndBackSnaps() {

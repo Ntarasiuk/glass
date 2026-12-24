@@ -27,7 +27,8 @@ class SessionView(context: Context, private val host: Host) : FrameLayout(contex
         fun surface(surface: Surface?)
         fun pointer(kind: Int, button: Int, a: Float, b: Float)
         fun key(keycode: Int, down: Boolean)
-        fun type(text: String)
+        /** [chord]: with keys held, so it's about the keys rather than the text. */
+        fun type(text: String, chord: Boolean)
         /** The picture's size here, in pixels: more than that needn't be sent. */
         fun shownAt(width: Int, height: Int)
         /** Takes the keys held down in the row above the keyboard, for one key or click. */
@@ -276,7 +277,7 @@ class SessionView(context: Context, private val host: Host) : FrameLayout(contex
         val held = host.takeHeld()
         held.forEach { host.key(it, true) }
         // A shortcut is about the key, not the capital a keyboard may start with.
-        host.type(if (held.isEmpty()) text else text.lowercase())
+        host.type(if (held.isEmpty()) text else text.lowercase(), held.isNotEmpty())
         held.asReversed().forEach { host.key(it, false) }
     }
 

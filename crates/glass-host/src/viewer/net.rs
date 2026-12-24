@@ -121,7 +121,8 @@ pub async fn run(target: Target, viewer: Arc<Viewer>, mut rx: mpsc::UnboundedRec
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(5));
-        // Input typed while disconnected is stale.
+        // Input typed while disconnected is stale. (What the next session has to know is
+        // remembered: [`Viewer::remember`].)
         while rx.try_recv().is_ok() {}
     }
 }
@@ -816,13 +817,6 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                         }
                     }
                     Some(Out::Control(v)) => {
-                        // Remembered for the next session too.
-                        if v["t"] == "viewport" {
-                            *viewer.viewport.lock().unwrap() = Some(v.clone());
-                        }
-                        if v["t"] == "video" {
-                            viewer.video_on.store(v["on"] != false, Ordering::Relaxed);
-                        }
                         if v["t"] == "audio" && v["on"] == false {
                             #[cfg(any(target_os = "macos", target_os = "android", windows))]
                             { player = None; }
@@ -870,6 +864,11 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                     write_json(&mut send, &json!({ "t": "losslessReset" })).await?;
                 }
                 viewer.live.lock().unwrap().dropped = pipes.iter().map(|p| p.asm.dropped).sum();
+                // On a still screen nothing else would come to show what went missing here.
+                #[cfg(target_os = "android")]
+                if viewer.video_on.load(Ordering::Relaxed) && viewer.status() == Status::Live && viewer.screen.blank() {
+                    pipes[0].asm.request_keyframe(Instant::now());
+                }
                 viewer.tick_stats();
             }
         }
