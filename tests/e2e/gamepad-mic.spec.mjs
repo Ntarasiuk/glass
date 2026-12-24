@@ -139,6 +139,22 @@ test.describe('talking with the person at the computer', () => {
     await expect.poll(() => records('voice')).toEqual([true, false]);
   });
 
+  it('says a call is on, for how long, and hangs up, with the toolbar hidden too', async ({ page, host }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(host.url());
+    await expectVideo(page);
+    const bar = page.locator('#call-bar');
+    await expect(bar).toBeHidden();
+    await page.evaluate(() => document.getElementById('btn-talk').click());
+    await expect(bar).toContainText('On a call');
+    await expect(page.locator('#call-time')).toHaveText('0:02', { timeout: 5000 });
+    await page.evaluate(() => document.getElementById('btn-hide-toolbar').click());
+    await expect(bar).toBeVisible();
+    await bar.getByRole('button', { name: 'Hang up' }).click();
+    await expect(bar).toBeHidden();
+    await expect.poll(async () => (await host.get('/test/records?kind=voice')).records).toEqual([true, false]);
+  });
+
   // An iPhone turns the page's own sound down while its microphone is on, but not a stream's.
   it('plays the sound as a stream during a call on an iPhone', async ({ page, host }) => {
     await page.addInitScript(() => {

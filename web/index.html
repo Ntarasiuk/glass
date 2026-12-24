@@ -367,6 +367,9 @@
       #zoom-pill { top: calc(var(--top) + 54px); transition: top 420ms var(--ease-out); }
       /* With the toolbar hidden, up into its place. */
       body:has(#toolbar.tucked) #zoom-pill { top: var(--top); }
+      /* A call's bar has that row: the one below. */
+      body:has(#call-bar:not(.hidden)) #zoom-pill { top: calc(var(--top) + 104px); }
+      body:has(#toolbar.tucked):has(#call-bar:not(.hidden)) #zoom-pill { top: calc(var(--top) + 48px); }
     }
 
     #toasts {
@@ -767,13 +770,26 @@
     #chat-panel .chat-form button:hover { background: var(--accent); filter: brightness(1.08); }
     /* An agent at work (glass mcp): status top left, its questions below, a marker where it points. */
     #agent-dock {
-      position: fixed; top: var(--top); left: max(10px, env(safe-area-inset-left));
+      position: fixed; top: var(--dock-top); left: max(10px, env(safe-area-inset-left));
       display: grid; gap: 8px; justify-items: start; width: min(460px, calc(100vw - 20px));
-      max-height: calc(100dvh - var(--top) - 20px); overflow-y: auto;
+      max-height: calc(100dvh - var(--dock-top) - 20px); overflow-y: auto;
+      --dock-top: var(--top); transition: top 420ms var(--ease-out);
       /* Only its cards take touches; the space around them stays the remote screen's. */
       pointer-events: none;
     }
     #agent-dock > * { pointer-events: auto; }
+    /* Where the toolbar reaches the left side: below it, until it's hidden. */
+    @media (max-width: 1420px) { body:has(#toolbar:not(.tucked, .hidden)) #agent-dock { --dock-top: calc(var(--top) + 58px); } }
+    /* A call with the person at the computer: there however the toolbar is folded or hidden. */
+    #call-bar { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+    #call-bar.hidden { display: none; }
+    #call-bar .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: agent-breathe 1.6s ease-in-out infinite; }
+    #call-bar[data-state="starting"] .dot { background: var(--warn); }
+    #call-time { color: var(--text-dim); font-weight: 500; font-variant-numeric: tabular-nums; }
+    #call-end { padding: 6px 12px; border: 0; border-radius: 999px; background: var(--bad); color: #2a0909; font: inherit; cursor: pointer; }
+    #call-end:hover { filter: brightness(1.08); }
+    #call-end:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { #call-bar .dot { animation: none; } }
     #agent-bar {
       display: flex; align-items: flex-start; gap: 4px; padding: 4px 4px 4px 12px; border-radius: var(--radius);
       max-width: 100%; box-sizing: border-box; font-size: 13px;
@@ -1073,6 +1089,12 @@
     </form>
   </section>
   <div id="agent-dock">
+  <div id="call-bar" class="glass hidden" role="group" aria-label="Call">
+    <span class="dot" aria-hidden="true"></span>
+    <span id="call-label" role="status">On a call</span>
+    <span id="call-time" role="timer"></span>
+    <ui-button><button id="call-end" type="button">Hang up</button></ui-button>
+  </div>
   <div id="agent-bar" class="glass hidden" role="status" aria-live="polite">
     <ui-collapsible id="agent-details">
       <ui-collapsible-trigger><button id="agent-summary" type="button"><span class="dot" aria-hidden="true"></span><span id="agent-label">Agent working</span></button></ui-collapsible-trigger>

@@ -22,6 +22,8 @@ const MAX_QUEUED: usize = glass_proto::AUDIO_SAMPLE_RATE as usize / 2;
 static SPEAK: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 /// This computer's microphone, waiting to go out with its sound (mono, -1..1).
 static HEARD: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
+/// Who is in a call with the person at the computer.
+static WITH: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Sessions in a call.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -38,6 +40,25 @@ pub fn supported() -> bool {
 /// A call is on: the viewer's voice goes to the speakers.
 pub fn active() -> bool {
     ON.load(Ordering::Relaxed)
+}
+
+/// Who the person at the computer is talking with.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn with() -> Vec<String> {
+    WITH.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// `who` joined or left: the menu bar shows it at once.
+fn joined(who: &str, on: bool) {
+    let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
+    if on {
+        with.push(who.to_string());
+    } else if let Some(i) = with.iter().position(|w| w == who) {
+        with.remove(i);
+    }
+    drop(with);
+    #[cfg(target_os = "macos")]
+    crate::platform::menubar::refresh_now();
 }
 
 fn push(q: &Mutex<VecDeque<f32>>, samples: impl Iterator<Item = f32>) {
@@ -141,6 +162,7 @@ impl Session {
             crate::notify::notify("Glass", &format!("{} hung up. Your microphone is off.", self.who));
         }
         self.on = on;
+        joined(&self.who, on);
         self.flag.store(on, Ordering::Relaxed);
         tracing::info!("voice: {} {}", self.who, if on { "on" } else { "off" });
         Ok(())

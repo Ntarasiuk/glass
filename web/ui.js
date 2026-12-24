@@ -232,6 +232,13 @@ export function onPress(button, fn) {
 }
 
 
+/** Seconds as 0:42, 12:05 or 1:02:05. */
+function formatClock(s) {
+  const two = (n) => String(n).padStart(2, '0');
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}:${two(s % 60)}` : `${Math.floor(m / 60)}:${two(m % 60)}:${two(s % 60)}`;
+}
+
 export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () => {}, onSelectDisplay, onSharp, onListWindows, onSelectWindow, onShortcut, shortcuts, swapCmdOption, onSwapCmdOption, ctrlAsCmd, onCtrlAsCmd, pcKeyboard, onPcKeyboard, onKeyboard, onUploadFiles, onRequestFiles, onAudio, onMic, onTalk = () => {}, onCamera = () => {}, onFullscreen, onToggleStats, onPrivacy, onUnlockSetup, onRestart, onSas, onToken, onTerminal = () => {}, onOpenDevice = () => {}, onOpenMore = () => {}, onTrackpad = () => {}, onPad = () => {}, autoKeyboard = null, viewerKeys = null, onExtend = () => {}, resolution = 'auto', onResolution, lowData = false, onLowData, fitSizes = () => [], deviceName = () => 'device' }) {
   const toolbar = $('toolbar');
   const keys = $('keys');
@@ -243,6 +250,7 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
   const allMenus = () => [groupMenu, ...Object.values(menus).map((m) => m.menu)];
   const fileInput = $('file-input');
   const auth = $('auth');
+  let callTick; // counts a call's time on its bar
 
   // Settings menus as rows of switches and buttons: a sheet from the bottom on a phone, a
   // card under the toolbar on a tablet.
@@ -391,6 +399,7 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
   on('btn-audio', onAudio);
   onPress($('btn-mic'), () => onMic?.());
   onPress($('btn-talk'), () => onTalk());
+  $('call-end').addEventListener('click', () => onTalk());
   onPress($('btn-camera'), () => onCamera());
   $('camera-close').addEventListener('click', () => onCamera());
   on('btn-fullscreen', onFullscreen);
@@ -1037,6 +1046,21 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
     setTalkOn(on) {
       setPressed($('btn-talk'), on);
       $('btn-talk').title = on ? 'Hang up' : 'Talk with the person at the computer';
+      clearInterval(callTick);
+      $('call-bar').classList.toggle('hidden', !on);
+      $('call-bar').dataset.state = 'starting'; // until the microphone is on
+      $('call-label').textContent = 'Starting the call…';
+      $('call-time').textContent = '';
+    },
+    /** The call is on: says so, and for how long. */
+    callStarted() {
+      const since = Date.now();
+      const show = () => { $('call-time').textContent = formatClock(Math.floor((Date.now() - since) / 1000)); };
+      $('call-bar').dataset.state = 'on';
+      $('call-label').textContent = 'On a call';
+      clearInterval(callTick);
+      callTick = setInterval(show, 1000);
+      show();
     },
     /** Seeing the computer's camera (owners, on hosts that can). */
     setCameraAvailable(available) {

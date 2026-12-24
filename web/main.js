@@ -2203,8 +2203,10 @@ async function toggleTalk() {
   control({ t: 'voice', on: true });
   if (!audioOn) toggleAudio();
   if (!micStream && !micStarting) await startMic();
-  if (!micStream && talking) stopMic(); // the mic didn't start
-  else log('info', 'call started');
+  if (!talking) return; // hung up before the mic was on
+  if (!micStream) return stopMic(); // the mic didn't start
+  ui.callStarted();
+  log('info', 'call started');
 }
 
 // The computer's camera, in a small window: pictures come a few a second while it's open.
