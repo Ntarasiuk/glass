@@ -1,5 +1,5 @@
 //! The Glass menu bar icon: a screen sharing symbol (with a count) while anyone is viewing
-//! this Mac (a phone during a call with one of them), badged while a permission is missing, and a menu listing who, with controls to
+//! this Mac, badged while a permission is missing, and a menu listing who, with controls to
 //! end it. Runs the app's main thread; the host itself runs on a background tokio runtime.
 
 use std::cell::RefCell;
@@ -215,17 +215,21 @@ pub fn run(rt: tokio::runtime::Handle) -> ! {
     refresh(&viewers::subscribe().borrow().clone(), &State::now());
     // Viewers' drawings, shown on this Mac.
     super::overlay::start(&rt);
+    // Who a call is with, while one is on.
+    super::callbar::start(&rt);
 
     // Redraw when viewers come and go, when permissions or updates change (checked every
     // few seconds), and each minute (for the "3 min" labels).
     rt.spawn(async {
         let mut rx = viewers::subscribe();
+        let mut calls = crate::voice::calls();
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
         let mut shown = State::now();
         let mut ticks = 0u32;
         loop {
             tokio::select! {
                 changed = rx.changed() => if changed.is_err() { return },
+                changed = calls.changed() => if changed.is_err() { return },
                 _ = tick.tick() => {
                     ticks += 1;
                     let state = State::now();
@@ -243,7 +247,7 @@ pub fn run(rt: tokio::runtime::Handle) -> ! {
 }
 
 /// Redraws on the main thread with the current viewers.
-pub fn refresh_now() {
+fn refresh_now() {
     let list = viewers::subscribe().borrow().clone();
     let state = State::now();
     DispatchQueue::main().exec_async(move || refresh(&list, &state));
@@ -257,15 +261,12 @@ fn refresh(list: &[Viewer], state: &State) {
         let ui = ui.borrow();
         let Some(ui) = ui.as_ref() else { return };
         let viewing = !list.is_empty();
-        let call = crate::voice::with();
         if let Some(button) = ui.item.button(mtm) {
-            // A phone during a call (the microphone is on). Badged while a permission is missing, so it's noticed before someone connects;
+            // Badged while a permission is missing, so it's noticed before someone connects;
             // macOS's screen sharing symbol, with a count, while anyone is viewing. Always a
             // plain template image: a contentTintColor renders status items black (FB8530353),
             // which vanishes on a dark menu bar.
-            let symbol = if !call.is_empty() {
-                ns_string!("phone.fill")
-            } else if state.missing_permission() {
+            let symbol = if state.missing_permission() {
                 ns_string!("display.trianglebadge.exclamationmark")
             } else if viewing {
                 ns_string!("rectangle.inset.filled.and.person.filled")
@@ -286,9 +287,7 @@ fn refresh(list: &[Viewer], state: &State) {
                 String::new()
             };
             button.setTitle(&NSString::from_str(&title));
-            let tip = if !call.is_empty() {
-                format!("Glass: on a call with {}. Your microphone is on.", call.join(", "))
-            } else if viewing {
+            let tip = if viewing {
                 format!("Glass: {} viewing this Mac", list.len())
             } else if state.missing_permission() {
                 "Glass: needs a permission to be granted".to_string()
@@ -356,7 +355,7 @@ fn menu(
             n => format!("{n} viewers"),
         };
         menu.addItem(&label(&heading));
-        let call = crate::voice::with();
+        let call = crate::voice::calls().borrow().clone();
         if !call.is_empty() {
             menu.addItem(&label(&format!("On a call with {}", call.join(", "))));
         }

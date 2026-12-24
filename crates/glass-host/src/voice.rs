@@ -8,10 +8,10 @@
 //! goes to the speakers instead of a virtual microphone while a call is on.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::control::ServerMsg;
 
@@ -23,7 +23,7 @@ static SPEAK: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 /// This computer's microphone, waiting to go out with its sound (mono, -1..1).
 static HEARD: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 /// Who is in a call with the person at the computer.
-static WITH: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static WITH: LazyLock<watch::Sender<Vec<String>>> = LazyLock::new(|| watch::Sender::new(Vec::new()));
 /// Sessions in a call.
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 static ON: AtomicBool = AtomicBool::new(false);
@@ -42,23 +42,27 @@ pub fn active() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-/// Who the person at the computer is talking with.
+/// Who the person at the computer is talking with, as it changes.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn with() -> Vec<String> {
-    WITH.lock().unwrap_or_else(|e| e.into_inner()).clone()
+pub fn calls() -> watch::Receiver<Vec<String>> {
+    WITH.subscribe()
 }
 
-/// `who` joined or left: the menu bar shows it at once.
 fn joined(who: &str, on: bool) {
-    let mut with = WITH.lock().unwrap_or_else(|e| e.into_inner());
-    if on {
-        with.push(who.to_string());
-    } else if let Some(i) = with.iter().position(|w| w == who) {
-        with.remove(i);
-    }
-    drop(with);
-    #[cfg(target_os = "macos")]
-    crate::platform::menubar::refresh_now();
+    WITH.send_modify(|with| {
+        if on {
+            with.push(who.to_string());
+        } else if let Some(i) = with.iter().position(|w| w == who) {
+            with.remove(i);
+        }
+    });
+}
+
+/// How long a call has been: seconds as 0:42, 12:05 or 1:02:05.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub fn clock(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
 fn push(q: &Mutex<VecDeque<f32>>, samples: impl Iterator<Item = f32>) {
@@ -453,6 +457,11 @@ pub fn pretend(samples: &[f32]) {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+    #[test]
+    fn a_calls_time_reads_as_a_clock() {
+        assert_eq!([0, 42, 725, 3725].map(super::clock), ["0:00", "0:42", "12:05", "1:02:05"]);
+    }
+
     #[test]
     #[ignore = "uses this Mac's microphone and speakers"]
     fn the_voice_unit_records_and_plays() {

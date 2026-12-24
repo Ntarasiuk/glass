@@ -378,6 +378,8 @@ impl StreamOutput {
 
 /// Keeps the stream and its output alive; capture stops when dropped.
 pub struct Capture {
+    /// Of a whole display.
+    _whole: Option<Whole>,
     stream: Retained<SCStream>,
     /// Kept to change the frame interval later (`set_max_fps`).
     config: Retained<SCStreamConfiguration>,
@@ -407,6 +409,95 @@ impl Capture {
             self.config.setShowsCursor(on);
             self.stream.updateConfiguration_completionHandler(&self.config, None);
         }
+    }
+}
+
+/// The one window of Glass's own that no picture of a display shows (by its number): the
+/// call's bar (`super::callbar`).
+static LEFT_OUT: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+/// The running captures of whole displays, to leave that window out of.
+static WHOLE: std::sync::Mutex<Vec<(u64, Shown)>> = std::sync::Mutex::new(Vec::new());
+
+struct Shown {
+    display: Retained<SCDisplay>,
+    stream: Retained<SCStream>,
+}
+// As Capture.
+unsafe impl Send for Shown {}
+
+/// Keeps a capture in `WHOLE` for as long as it runs.
+struct Whole(u64);
+
+impl Whole {
+    /// `without`: what its filter leaves out already.
+    fn list(display: &SCDisplay, stream: &Retained<SCStream>, without: Option<u32>) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let display = unsafe { Retained::retain(display as *const SCDisplay as *mut SCDisplay) }.unwrap();
+        WHOLE.lock().unwrap().push((id, Shown { display: display.clone(), stream: stream.clone() }));
+        // A call started or ended while this was starting.
+        if *LEFT_OUT.lock().unwrap() != without
+            && let Ok((filter, _)) = display_filter(&display)
+        {
+            unsafe { stream.updateContentFilter_completionHandler(&filter, None) };
+        }
+        Self(id)
+    }
+}
+
+impl Drop for Whole {
+    fn drop(&mut self) {
+        WHOLE.lock().unwrap().retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// A whole display but for `LEFT_OUT`, and what that was.
+fn display_filter(display: &SCDisplay) -> Result<(Retained<SCContentFilter>, Option<u32>)> {
+    let without = *LEFT_OUT.lock().unwrap();
+    let windows = match without {
+        Some(id) => left_out(id)?,
+        None => NSArray::new(),
+    };
+    Ok((unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), display, &windows) }, without))
+}
+
+fn left_out(id: u32) -> Result<Retained<NSArray<SCWindow>>> {
+    let content = shareable_content()?;
+    let windows: Vec<_> = unsafe { content.windows() }.iter().filter(|w| unsafe { w.windowID() } == id).collect();
+    Ok(NSArray::from_retained_slice(&windows))
+}
+
+/// Leaves window `id` out of every picture of a display from now on (`None`: nothing), the
+/// running captures included. Returns once they do. Not for the main thread.
+pub fn leave_out(id: Option<u32>) -> Result<()> {
+    *LEFT_OUT.lock().unwrap() = id;
+    let windows = match id {
+        Some(id) => left_out(id)?,
+        None => NSArray::new(),
+    };
+    anyhow::ensure!(id.is_none() || windows.count() > 0, "ScreenCaptureKit doesn't list the window");
+    let (tx, rx) = mpsc::channel();
+    {
+        let whole = WHOLE.lock().unwrap();
+        for (_, shown) in whole.iter() {
+            let tx = tx.clone();
+            let done = RcBlock::new(move |err: *mut NSError| {
+                let _ = tx.send(unsafe { err.as_ref() }.map(|e| e.localizedDescription().to_string()));
+            });
+            unsafe {
+                let filter = SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &shown.display, &windows);
+                shown.stream.updateContentFilter_completionHandler(&filter, Some(&done));
+            }
+        }
+    }
+    drop(tx);
+    let mut failed = None;
+    while let Ok(answer) = rx.recv_timeout(std::time::Duration::from_secs(2)) {
+        failed = answer.or(failed);
+    }
+    match failed {
+        Some(e) => bail!("updateContentFilter: {e}"),
+        None => Ok(()),
     }
 }
 
@@ -583,6 +674,7 @@ define_class!(
 /// A display watched for changes alone (an agent waits on it and no viewer streams it);
 /// stops when dropped.
 pub struct Watch {
+    _whole: Whole,
     stream: Retained<SCStream>,
     _output: Retained<DamageOutput>,
     _queue: dispatch2::DispatchRetained<DispatchQueue>,
@@ -613,9 +705,7 @@ pub fn watch(display: &Display) -> Result<Watch> {
     let (w, h) = (display.info.width.max(1), display.info.height.max(1));
     let scale = (WATCH_WIDTH as f64 / w as f64).min(1.0);
     let (width, height) = (((w as f64 * scale) as usize).max(2) & !1, ((h as f64 * scale) as usize).max(2) & !1);
-    let filter = unsafe {
-        SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display.sc, &NSArray::new())
-    };
+    let (filter, without) = display_filter(&display.sc)?;
     let config = unsafe { SCStreamConfiguration::new() };
     unsafe {
         config.setWidth(width);
@@ -665,7 +755,8 @@ pub fn watch(display: &Display) -> Result<Watch> {
     }
     let id = display.info.id;
     tracing::info!("display {id}: watching for changes for an agent ({width}x{height})");
-    Ok(Watch { stream, _output: output, _queue: queue, stopped })
+    let whole = Whole::list(&display.sc, &stream, without);
+    Ok(Watch { _whole: whole, stream, _output: output, _queue: queue, stopped })
 }
 
 /// A BGRA pixel buffer's pixels, rows packed (`None` for other formats).
@@ -707,9 +798,7 @@ pub fn screenshot(display_id: CGDirectDisplayID, max: [u32; 2]) -> Result<crate:
         .find(|d| d.info.id == display_id)
         .context("no such display")?;
     let (w, h) = crate::thumbs::fit(display.info.width as usize, display.info.height as usize, max);
-    let filter = unsafe {
-        SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display.sc, &NSArray::new())
-    };
+    let (filter, _) = display_filter(&display.sc)?;
     let config = unsafe { SCStreamConfiguration::new() };
     unsafe {
         config.setWidth(w);
@@ -991,17 +1080,13 @@ pub fn start(
     shows_cursor: bool,
 ) -> Result<Capture> {
     let captures_audio = audio.is_some();
+    let mut without = None;
     let (filter, source_id) = match source {
-        Source::Display(display) => (
-            unsafe {
-                SCContentFilter::initWithDisplay_excludingWindows(
-                    SCContentFilter::alloc(),
-                    display,
-                    &NSArray::new(),
-                )
-            },
-            unsafe { display.displayID() },
-        ),
+        Source::Display(display) => {
+            let (filter, left_out) = display_filter(display)?;
+            without = left_out;
+            (filter, unsafe { display.displayID() })
+        }
         Source::Window(window) => (
             unsafe {
                 SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), window)
@@ -1123,7 +1208,12 @@ pub fn start(
         bail!("startCapture: {err}");
     }
 
+    let whole = match source {
+        Source::Display(display) => Some(Whole::list(display, &stream, without)),
+        _ => None,
+    };
     Ok(Capture {
+        _whole: whole,
         stream,
         config,
         state,

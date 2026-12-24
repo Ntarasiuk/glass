@@ -157,12 +157,6 @@ const PENS: [(&str, u32); 5] = [("#ff453a", 0xff453a), ("#ffd60a", 0xffd60a), ("
 const FADE_AFTER: Duration = Duration::from_secs(6);
 const FADE: Duration = Duration::from_secs(2);
 
-/// Seconds as 0:42, 12:05 or 1:02:05.
-fn clock(secs: u64) -> String {
-    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
-}
-
 fn hex_color(c: &str) -> Hsla {
     u32::from_str_radix(c.trim_start_matches('#'), 16).map(|v| gpui_kit::rgb(v).into()).unwrap_or_else(|_| gpui_kit::rgb(0xff453a).into())
 }
@@ -2165,7 +2159,7 @@ impl RemoteView {
                 .text_sm()
                 .child(ui::dot(theme.success))
                 .child(div().font_weight(FontWeight::MEDIUM).child("On a call"))
-                .child(div().text_color(theme.muted_foreground).child(clock(since.elapsed().as_secs())))
+                .child(div().text_color(theme.muted_foreground).child(crate::voice::clock(since.elapsed().as_secs())))
                 .child(Button::new("call-end").xsmall().danger().icon(I::PhoneOff).label("Hang up").on_click(cx.listener(|v, _, _, cx| {
                     v.set_talking(false);
                     cx.notify();
@@ -2922,13 +2916,8 @@ fn position_names(displays: &[Value]) -> HashMap<u32, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clock, position_names};
+    use super::position_names;
     use serde_json::json;
-
-    #[test]
-    fn a_calls_time_reads_as_a_clock() {
-        assert_eq!([0, 42, 725, 3725].map(clock), ["0:00", "0:42", "12:05", "1:02:05"]);
-    }
 
     #[test]
     fn displays_are_named_by_where_they_sit() {
