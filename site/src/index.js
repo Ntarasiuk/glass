@@ -5,6 +5,7 @@
 // the web client for remote access is served from /app/.
 
 import { accounts } from './accounts.js';
+import { assetLinks } from './android.js';
 import { trackGoal, withAgentLens } from './agentlens/index.ts';
 import { releaseInfo } from './releases.js';
 
@@ -68,6 +69,9 @@ async function route(request, env, ctx) {
 
   const account = await accounts(request, env, url);
   if (account) return account;
+
+  // Android asks this before the app may use the site's passkeys (src/android.js).
+  if (url.pathname === '/.well-known/assetlinks.json') return json(assetLinks(env));
 
   if (url.pathname === '/api/stats') return stats(request, env);
   // Your own visitor id, so `node stats.mjs --mark-me` can leave this machine out of the numbers.

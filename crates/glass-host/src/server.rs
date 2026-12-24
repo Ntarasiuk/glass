@@ -1102,7 +1102,7 @@ async fn control(
         && crate::actions::opens()
         && let Ok(key) = crate::remote::HostKey::load_or_create()
     {
-        control::write_json(&mut send, &ServerMsg::AccountPasskey { host: key.id() }).await?;
+        control::write_json(&mut send, &ServerMsg::AccountPasskey { host: key.id(), origins: crate::wire::ANDROID_ORIGINS }).await?;
         let granted = if crate::actions::wait_grant(secret).await {
             crate::access::grant_standing_pass(&access_file, crate::access::MAX_GRANT, crate::access::Scope::default(), &device)
                 .map_err(|e| warn!("{peer}: couldn't make a pass: {e:#}"))

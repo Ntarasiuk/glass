@@ -1,6 +1,7 @@
 //! A Glass app signed in to an account at glassdesk.dev: it opens a link in the browser,
 //! where you're signed in with your passkey and say yes, then collects a token of its own.
-//! That token only lists the account's computers (`computers`).
+//! That token only lists the account's computers (`computers`). On Android the app can ask for
+//! the passkey itself (`with_passkey`), and have it open one of them (`open_computer`).
 //!
 //! The Android app (`crates/glass-android`) compiles this same file.
 
@@ -101,10 +102,74 @@ impl SignIn {
             return Ok(false);
         }
         ensure!(status == 200, "{}", v["error"].as_str().unwrap_or("the server said no"));
-        let token = v["token"].as_str().context("no token in the answer")?;
-        write_private(&session_file(), &serde_json::to_vec(&json!({ "base": self.base, "token": token }))?)?;
+        keep(&self.base, &v)?;
         Ok(true)
     }
+}
+
+/// Keeps the token the site gave this app.
+fn keep(base: &str, answer: &Value) -> Result<()> {
+    let token = answer["token"].as_str().context("no token in the answer")?;
+    write_private(&session_file(), &serde_json::to_vec(&json!({ "base": base, "token": token }))?)
+}
+
+// ---- Android: the passkey, without a browser ----
+
+/// What to ask the passkey to sign in (WebAuthn's request options). Blocking.
+#[cfg(target_os = "android")]
+pub fn passkey_options() -> Result<Value> {
+    post("/api/app/challenge", json!({}))
+}
+
+/// Signs in with the passkey's answer (WebAuthn's response, as Android gives it). Blocking.
+#[cfg(target_os = "android")]
+pub fn with_passkey(answer: &Value) -> Result<()> {
+    let mut body = assertion(answer);
+    body["name"] = crate::support::computer_name().chars().take(NAME_MAX).collect::<String>().into();
+    // Password managers leave it out or empty when they have none.
+    if let Some(user) = answer["response"]["userHandle"].as_str().filter(|u| !u.is_empty()) {
+        body["userHandle"] = user.into();
+    }
+    keep(&crate::remote::base(), &post("/api/app/session", body)?)
+}
+
+#[cfg(target_os = "android")]
+fn assertion(answer: &Value) -> Value {
+    let r = &answer["response"];
+    json!({ "id": answer["id"], "clientDataJSON": r["clientDataJSON"], "authenticatorData": r["authenticatorData"], "signature": r["signature"] })
+}
+
+/// The command that lets the device whose secret has this `hash` into a computer, and what to
+/// ask a passkey to sign it. As the website's page makes them.
+#[cfg(any(target_os = "android", test))]
+pub fn open_command(host: &str, hash: &str) -> Result<(String, Value)> {
+    let mut nonce = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).map_err(|_| anyhow::anyhow!("random"))?;
+    let cmd = json!({ "v": 1, "host": host, "action": "open", "arg": hash, "nonce": b64url(&nonce), "exp": now() + 120 }).to_string();
+    let base = crate::remote::base();
+    let rp = base.split("://").nth(1).unwrap_or(&base).split(['/', ':']).next().unwrap_or_default();
+    let challenge = b64url(ring::digest::digest(&ring::digest::SHA256, cmd.as_bytes()).as_ref());
+    let options = json!({ "challenge": challenge, "rpId": rp, "userVerification": "required", "timeout": 60_000 });
+    Ok((cmd, options))
+}
+
+/// Hands the signed command to the computer, which checks it itself. Blocking.
+#[cfg(target_os = "android")]
+pub fn open_computer(host: &str, cmd: &str, answer: &Value) -> Result<()> {
+    let (base, token) = session().context("Sign in first.")?;
+    let mut reply = ureq::Agent::config_builder()
+        // The computer has a while to answer.
+        .timeout_global(Some(Duration::from_secs(40)))
+        .http_status_as_error(false)
+        .build()
+        .new_agent()
+        .post(format!("{}/api/app/computers/{host}/open", base.trim_end_matches('/')))
+        .header("authorization", format!("Bearer {token}"))
+        .send_json(json!({ "cmd": cmd, "assertion": assertion(answer) }))
+        .with_context(|| format!("reach {base}"))?;
+    let v: Value = reply.body_mut().read_json().unwrap_or_default();
+    ensure!(reply.status().is_success() && v["ok"] == true, "{}", v["error"].as_str().or(v["message"].as_str()).unwrap_or("the server said no"));
+    Ok(())
 }
 
 /// The account's computers. `None`: not signed in (or signed out from the website since).

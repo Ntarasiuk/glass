@@ -21,13 +21,16 @@ emulator add the address `10.0.2.2:21777`.
 
 **Release:** `./gradlew assembleRelease` (or `bundleRelease`) with `GLASS_ANDROID_KEYSTORE`,
 `GLASS_ANDROID_KEYSTORE_PASSWORD` and `GLASS_ANDROID_KEY_ALIAS` set. For `glassdesk.dev/app` links to
-open in the app, the site has to serve `/.well-known/assetlinks.json` with that key's fingerprint.
+open in the app, and for it to ask for passkeys itself, the site has to serve
+`/.well-known/assetlinks.json` with that key's fingerprint (`site/src/android.js`; computers have the
+same one, in `ANDROID_ORIGINS`). Any other build uses passkeys in the browser.
 
 | Where | What |
 |---|---|
 | `Tailscale.kt` | Whether Tailscale is on (by its VPN's addresses), turning it on |
 | `Computers.kt` | One list out of the tailnet, the account, this Wi-Fi and links |
 | `HomeModel.kt`, `HomeScreen.kt` | The first screen, signing in |
-| `Browser.kt` | The browser tab passkeys are used in, and staying alive behind it |
+| `Passkey.kt` | Asking for a passkey in the app |
+| `Browser.kt` | The browser tab for when that can't be, and staying alive behind it |
 | `session/` | A computer's screen: gestures, keys, clipboard |
 | `Native.kt` ↔ `crates/glass-android/src/jni_api.rs` | The border between the two |

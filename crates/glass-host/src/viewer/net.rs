@@ -706,13 +706,22 @@ async fn once(target: &Target, viewer: &Arc<Viewer>, rx: &mut mpsc::UnboundedRec
                     "bitrate" => viewer.live.lock().unwrap().target_mbps = msg["bps"].as_f64().unwrap_or(0.0) / 1e6,
                     "accountPasskey" => {
                         // The computer pinned its owner's passkey: the account's page asks for it.
-                        if let (Some((base, _)), Some(host)) = (&target.remote, msg["host"].as_str()) {
+                        if let (Some((base, key)), Some(host)) = (&target.remote, msg["host"].as_str()) {
                             let url = format!("{}/computers#grant={host}.{}", base.trim_end_matches('/'), crate::actions::grant_hash(&viewer.grant));
                             step(&format!("passkey: {url}"));
+                            // Signed in, to that computer and no other (the page would say which
+                            // one it's about): the app can ask for the passkey itself.
+                            #[cfg(target_os = "android")]
+                            if *base == crate::remote::base() && crate::wire::is_id_of(host, key) && crate::signin::signed_in() {
+                                let origins = msg["origins"].as_array().into_iter().flatten().filter_map(|o| o.as_str().map(str::to_string)).collect();
+                                *viewer.passkey_open.lock().unwrap() = Some((host.to_string(), origins));
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            let _ = key;
                             if !viewer.passkey_asked.swap(true, std::sync::atomic::Ordering::Relaxed) {
                                 *viewer.passkey_url.lock().unwrap() = Some(url);
                             }
-                            viewer.set_status(Status::Connecting("Confirm with your passkey in your browser to open this computer…".into()));
+                            viewer.set_status(Status::Connecting((if cfg!(target_os = "android") { "Confirm with your passkey to open this computer…" } else { "Confirm with your passkey in your browser to open this computer…" }).into()));
                         }
                     }
                     "waiting" => viewer.set_status(Status::Connecting(msg["msg"].as_str().unwrap_or("Waiting for someone at the computer to let you in…").into())),
