@@ -38,6 +38,13 @@ host saw. On 2026-11-10 all 28 passed on a Mac and on Windows 11 (Arm VM, x64 bu
 | Terminal | VT100 screen in a panel | selftest `terminal` |
 | Chat | Panel; notifications in the background | selftest `chat` |
 | Drawing on the screen | Pens, fade, clear | selftest `drawing on the screen` |
+| Toolbar | The same buttons; a narrow window folds some into Tools. Put away (or in full screen), a tab at the top right brings it back | the app against a test host |
+| Machines | Menu: open here, tailnet, this network, opened before, on the account; full screen carries over | the app against a test host (the list only) |
+| Mac shortcuts | Menu, and your own (kept for every computer) | unit test `keys` |
+| Talk, camera | The microphone plays on the computer's speakers; the camera in a small window | the app against a test host (camera only) |
+| Claude Code, Codex | Panel (`app/remote_chats.rs`) | unit tests `remote_chats`; the app against a test host with `fake-claude.mjs` |
+| Forwarded ports, console | Open in the browser, signed in | the app against a test host (the menus only) |
+| Low data | Display menu; 60% of the window's pixels | none yet |
 | Now playing | Toolbar controls | selftest `media controls` |
 | Privacy mode | More menu | selftest `privacy mode` |
 | Fit to the window | More menu | selftest `fit to the window` |
@@ -55,7 +62,7 @@ host saw. On 2026-11-10 all 28 passed on a Mac and on Windows 11 (Arm VM, x64 bu
 Not checked: hardware HEVC decoding on Windows (needs a GPU with HEVC; the VM's declines
 the Direct3D device and the decoder works in software), and a real magic packet waking a
 real sleeping machine (the check stops at the host sending it). Touch, Apple
-Pencil and trackpad mode don't apply on a Mac or Windows PC.
+Pencil, trackpad mode and the on-screen keyboard don't apply on a Mac or Windows PC.
 
 ## More than the browser
 
@@ -71,6 +78,6 @@ Pencil and trackpad mode don't apply on a Mac or Windows PC.
 - `glass viewer-selftest <test host> --token …` drives every feature against a `glass --test` host.
 - `glass viewer-probe <address or link>` connects without a window (`--input`, `--sharp`, `--click x,y`, `--keys`, `--save shot.png`).
 - `glass viewer-codecs`, `glass viewer-gamepad`, `glass viewer-confirm`: what this computer decodes, which controllers it reads, the passkey prompt.
-- `GLASS_APP_CONNECT=<address or link>` opens the app straight into a session; `GLASS_APP_PANELS` opens panels.
+- `GLASS_APP_CONNECT=<address or link>` opens the app straight into a session; `GLASS_APP_PANELS` opens panels and menus (`agent`, `camera`, `displays`, …), and `full,bar` lays the window out as in full screen.
 - `GLASS_VIEWER_RESOLVE=name=ip` reaches a host by name at an address (its certificate still matches).
 - `GLASS_VIEWER_DEBUG=1` (or a file path) logs each step of connecting.

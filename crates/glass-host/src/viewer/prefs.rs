@@ -20,12 +20,43 @@ pub struct MachinePrefs {
     /// Streams at the computer's own size, not this window's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_size: Option<bool>,
+    /// A smaller picture, for slow networks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_data: Option<bool>,
+    /// The coding agent panel, as it was left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chats: Option<ChatPrefs>,
+    /// The toolbar is put away in a window ([`EVERY`] computer's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bar_hidden: Option<bool>,
+    /// Shortcuts added to the menu ([`EVERY`] computer's): their name and keycodes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shortcuts: Vec<(String, Vec<u16>)>,
     /// A guest pass a link was traded for (and when it runs out, unix seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass: Option<(String, u64)>,
     /// Its access token, typed here once (as a browser remembers it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+}
+
+/// What's remembered whichever computer it is, kept under a name none has.
+pub const EVERY: &str = "*";
+
+/// The coding agent panel's choices: which agent, where and how it works, what was open.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ChatPrefs {
+    pub open: bool,
+    /// The open chat, and its title (numbers start over when Glass restarts there).
+    pub chat: Option<(u64, String)>,
+    pub cwd: Option<String>,
+    pub provider: Option<String>,
+    pub mode: Option<String>,
+    pub model: Option<String>,
+    pub codex_mode: Option<String>,
+    pub codex_model: Option<String>,
+    pub steps: Option<String>,
 }
 
 fn path() -> std::path::PathBuf {

@@ -117,6 +117,34 @@ pub const FUNCTION: u16 = 0x3F;
 pub const RIGHT_COMMAND: u16 = 0x36;
 pub const ESCAPE: u16 = 0x35;
 
+/// A combination as Mac menus write it: "⇧⌘4".
+#[cfg(any(target_os = "macos", windows))]
+pub fn written(codes: &[u16]) -> String {
+    const NAMED: [(u16, &str); 15] = [
+        (0x30, "⇥"),
+        (0x31, "Space"),
+        (0x24, "↩"),
+        (ESCAPE, "⎋"),
+        (0x33, "⌫"),
+        (0x75, "⌦"),
+        (0x7E, "↑"),
+        (0x7D, "↓"),
+        (0x7B, "←"),
+        (0x7C, "→"),
+        (0x74, "⇞"),
+        (0x79, "⇟"),
+        (0x73, "↖"),
+        (0x77, "↘"),
+        (0x32, "`"),
+    ];
+    let mods: String = [(CONTROL, '⌃'), (OPTION, '⌥'), (SHIFT, '⇧'), (COMMAND, '⌘')].iter().filter(|(k, _)| codes.contains(k)).map(|(_, c)| *c).collect();
+    let Some(key) = codes.iter().find(|k| ![CONTROL, OPTION, SHIFT, COMMAND].contains(k)) else { return mods };
+    let name = NAMED.iter().find(|(k, _)| k == key).map(|(_, n)| n.to_string());
+    let f = || (1..=12).map(|n| format!("f{n}")).find(|n| keycode(n) == Some(*key)).map(|n| n.to_uppercase());
+    let plain = || "abcdefghijklmnopqrstuvwxyz0123456789-=[]\\;',./".chars().find(|c| keycode(&c.to_string()) == Some(*key)).map(|c| c.to_uppercase().to_string());
+    mods + &name.or_else(f).or_else(plain).unwrap_or_default()
+}
+
 /// ⌘ for Control and back, either side.
 pub fn swapped(keycode: u16) -> u16 {
     match keycode {
@@ -142,5 +170,14 @@ mod tests {
         assert_eq!(for_char('!'), Some((0x12, true)));
         assert_eq!(for_char('?'), Some((0x2C, true)));
         assert_eq!(for_char('\n'), Some((0x24, false)));
+    }
+
+    #[test]
+    #[cfg(any(target_os = "macos", windows))]
+    fn shortcuts_are_written_as_menus_do() {
+        assert_eq!(written(&[COMMAND, SHIFT, 0x15]), "⇧⌘4");
+        assert_eq!(written(&[COMMAND, 0x30]), "⌘⇥");
+        assert_eq!(written(&[CONTROL, COMMAND, 0x0C]), "⌃⌘Q");
+        assert_eq!(written(&[0x60]), "F5");
     }
 }
