@@ -260,8 +260,9 @@ pub enum ServerMsg {
     /// Waiting for the person at the computer to allow this connection.
     Waiting { msg: String },
     /// Waiting for the owner's passkey: the viewer opens glassdesk.dev/computers, which asks
-    /// for it and tells this computer (`host`, its id there).
-    AccountPasskey { host: String },
+    /// for it and tells this computer (`host`, its id there). An app whose passkey answers
+    /// come from one of `origins` can ask for it itself.
+    AccountPasskey { host: String, origins: &'static [&'static str] },
     /// Not let in; the client stops retrying until the user asks again. `ended`: its pass
     /// went with the answer, so asking again can't work.
     Denied {

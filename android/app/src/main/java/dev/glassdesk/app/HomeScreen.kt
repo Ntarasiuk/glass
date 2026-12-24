@@ -78,6 +78,7 @@ class HomeActions(
     val openLink: suspend (String) -> Boolean,
     val refresh: suspend () -> Unit,
     val signIn: () -> Unit,
+    val signInBrowser: () -> Unit,
     val signOut: () -> Unit,
     val turnOnTailscale: () -> Unit,
     val scan: () -> Unit,
@@ -122,7 +123,7 @@ fun HomeScreen(home: Home, snackbar: SnackbarHostState, actions: HomeActions) {
             ) {
                 item(key = "tailscale") { TailscaleCard(home.tailscale, home.turningOn, actions.turnOnTailscale, Modifier.animateItem()) }
                 if (!home.signedIn) {
-                    item(key = "sign-in") { SignInCard(home.signingIn, actions.signIn, Modifier.animateItem()) }
+                    item(key = "sign-in") { SignInCard(home, actions, Modifier.animateItem()) }
                 }
                 if (empty) {
                     item(key = "empty") { Empty(home, Modifier.animateItem()) }
@@ -203,19 +204,22 @@ private fun TailscaleCard(tailscale: Tailscale, turningOn: Boolean, turnOn: () -
 }
 
 @Composable
-private fun SignInCard(signingIn: Boolean, signIn: () -> Unit, modifier: Modifier) = Card(modifier) {
+private fun SignInCard(home: Home, actions: HomeActions, modifier: Modifier) = Card(modifier) {
     Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
         Lines("Your computers, from anywhere", "Sign in with a passkey to see them here. No email, no password.")
-        Button(signIn, Modifier.fillMaxWidth().height(48.dp)) {
-            if (signingIn) {
+        Button(actions.signIn, Modifier.fillMaxWidth().height(48.dp)) {
+            if (home.signingIn) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Waiting for your browser. Open it again")
+                Text(if (home.inBrowser) "Waiting for your browser. Open it again" else "Waiting for your passkey")
             } else {
                 Icon(painterResource(R.drawable.ic_key), null, Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Sign in with a passkey")
             }
+        }
+        if (home.offerBrowser && !home.signingIn) {
+            TextButton(actions.signInBrowser, Modifier.fillMaxWidth()) { Text("Use your browser, or make an account") }
         }
     }
 }

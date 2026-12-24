@@ -303,16 +303,16 @@ fn origin() -> String {
     crate::remote::base().trim_end_matches('/').to_string()
 }
 
-/// Did a pinned passkey sign `cmd` (the exact text) for this website? User verification (a
-/// fingerprint, face or PIN) must have happened.
-fn verify_assertion(cmd: &str, a: &Assertion, managers: &[Manager], rp_id: &str, origin: &str) -> Result<()> {
+/// Did a pinned passkey sign `cmd` (the exact text) for this website, asked by one of
+/// `origins`? User verification (a fingerprint, face or PIN) must have happened.
+fn verify_assertion(cmd: &str, a: &Assertion, managers: &[Manager], rp_id: &str, origins: &[&str]) -> Result<()> {
     let client = b64url_decode(&a.client_data_json).context("bad clientDataJSON")?;
     let auth = b64url_decode(&a.authenticator_data).context("bad authenticatorData")?;
     let sig = b64url_decode(&a.signature).context("bad signature")?;
     let data: serde_json::Value = serde_json::from_slice(&client).context("clientDataJSON isn't JSON")?;
     ensure!(data["type"] == "webauthn.get", "not a sign-in assertion");
     ensure!(data["challenge"] == b64url(digest::digest(&digest::SHA256, cmd.as_bytes()).as_ref()), "that passkey signed something else");
-    ensure!(data["origin"] == origin, "signed for another site");
+    ensure!(data["origin"].as_str().is_some_and(|o| origins.contains(&o)), "signed for another site");
     ensure!(auth.len() >= 37, "short authenticatorData");
     ensure!(auth[..32] == *digest::digest(&digest::SHA256, rp_id.as_bytes()).as_ref(), "signed for another site");
     ensure!(auth[32] & 0x01 != 0 && auth[32] & 0x04 != 0, "the passkey wasn't verified by you (fingerprint, face or PIN)");
@@ -401,7 +401,10 @@ fn check_and_run(cmd: &str, a: &Assertion) -> Result<(String, Option<Deferred>)>
         ensure!(c.host == HostKey::load_or_create()?.id(), "meant for another computer");
         ensure!(c.exp > now() && c.exp <= now() + COMMAND_SECS, "that command has expired");
         ensure!((40..=64).contains(&c.arg.len()) && b64url_decode(&c.arg).is_some(), "bad request");
-        verify_assertion(cmd, a, &list, &rp_id(), &origin())?;
+        // On the website, or in the Android app (which can ask for nothing but this).
+        let site = origin();
+        let origins: Vec<&str> = std::iter::once(site.as_str()).chain(crate::wire::ANDROID_ORIGINS.iter().copied()).collect();
+        verify_assertion(cmd, a, &list, &rp_id(), &origins)?;
         first_use(&c.nonce, c.exp)?;
         let mut grants = GRANTS.lock().unwrap_or_else(|e| e.into_inner());
         grants.retain(|(_, exp)| *exp > now());
@@ -413,7 +416,7 @@ fn check_and_run(cmd: &str, a: &Assertion) -> Result<(String, Option<Deferred>)>
     ensure!(!list.is_empty(), "this computer isn't set up for actions: run glass fleet manage on it");
     ensure!(c.host == HostKey::load_or_create()?.id(), "meant for another computer");
     ensure!(c.exp > now() && c.exp <= now() + COMMAND_SECS, "that command has expired");
-    verify_assertion(cmd, a, &list, &rp_id(), &origin())?;
+    verify_assertion(cmd, a, &list, &rp_id(), &[&origin()])?;
     first_use(&c.nonce, c.exp)?;
     run(&c.action, &c.arg)
 }
@@ -698,7 +701,7 @@ mod tests {
     #[test]
     fn a_pinned_passkey_that_you_verified_signs_a_command() {
         let p = Passkey::new();
-        assert!(verify_assertion("{\"a\":1}", &p.ok("{\"a\":1}"), &[p.manager()], RP, ORIGIN).is_ok());
+        assert!(verify_assertion("{\"a\":1}", &p.ok("{\"a\":1}"), &[p.manager()], RP, &[ORIGIN]).is_ok());
     }
 
     #[test]
@@ -707,27 +710,60 @@ mod tests {
         let m = [p.manager()];
         let cmd = "{\"a\":1}";
         // Another command than the one signed.
-        assert!(verify_assertion("{\"a\":2}", &p.ok(cmd), &m, RP, ORIGIN).is_err());
+        assert!(verify_assertion("{\"a\":2}", &p.ok(cmd), &m, RP, &[ORIGIN]).is_err());
         // Another website, in the origin or in the authenticator's rp hash.
-        assert!(verify_assertion(cmd, &p.sign(cmd, RP, "https://evil.example", 0x05, "webauthn.get"), &m, RP, ORIGIN).is_err());
-        assert!(verify_assertion(cmd, &p.sign(cmd, "evil.example", ORIGIN, 0x05, "webauthn.get"), &m, RP, ORIGIN).is_err());
+        assert!(verify_assertion(cmd, &p.sign(cmd, RP, "https://evil.example", 0x05, "webauthn.get"), &m, RP, &[ORIGIN]).is_err());
+        assert!(verify_assertion(cmd, &p.sign(cmd, "evil.example", ORIGIN, 0x05, "webauthn.get"), &m, RP, &[ORIGIN]).is_err());
         // Not verified by the person (no UV), or not even present.
-        assert!(verify_assertion(cmd, &p.sign(cmd, RP, ORIGIN, 0x01, "webauthn.get"), &m, RP, ORIGIN).is_err());
-        assert!(verify_assertion(cmd, &p.sign(cmd, RP, ORIGIN, 0x04, "webauthn.get"), &m, RP, ORIGIN).is_err());
+        assert!(verify_assertion(cmd, &p.sign(cmd, RP, ORIGIN, 0x01, "webauthn.get"), &m, RP, &[ORIGIN]).is_err());
+        assert!(verify_assertion(cmd, &p.sign(cmd, RP, ORIGIN, 0x04, "webauthn.get"), &m, RP, &[ORIGIN]).is_err());
         // A registration, not a sign-in.
-        assert!(verify_assertion(cmd, &p.sign(cmd, RP, ORIGIN, 0x05, "webauthn.create"), &m, RP, ORIGIN).is_err());
+        assert!(verify_assertion(cmd, &p.sign(cmd, RP, ORIGIN, 0x05, "webauthn.create"), &m, RP, &[ORIGIN]).is_err());
         // A passkey that isn't pinned, or someone else's key under a pinned id.
         let stranger = Passkey::new();
-        assert!(verify_assertion(cmd, &stranger.ok(cmd), &[], RP, ORIGIN).is_err());
+        assert!(verify_assertion(cmd, &stranger.ok(cmd), &[], RP, &[ORIGIN]).is_err());
         let mut impostor = stranger.manager();
         impostor.cred = p.cred.clone();
-        assert!(verify_assertion(cmd, &p.ok(cmd), &[impostor], RP, ORIGIN).is_err());
+        assert!(verify_assertion(cmd, &p.ok(cmd), &[impostor], RP, &[ORIGIN]).is_err());
         // A flipped bit in the signature.
         let mut bad = p.ok(cmd);
         let mut sig = b64url_decode(&bad.signature).unwrap();
         sig[10] ^= 1;
         bad.signature = b64url(&sig);
-        assert!(verify_assertion(cmd, &bad, &m, RP, ORIGIN).is_err());
+        assert!(verify_assertion(cmd, &bad, &m, RP, &[ORIGIN]).is_err());
+    }
+
+    #[test]
+    fn the_android_apps_answer_counts_only_where_its_allowed() {
+        let p = Passkey::new();
+        let m = [p.manager()];
+        let cmd = "{\"a\":1}";
+        let app = crate::wire::ANDROID_ORIGINS[0];
+        let by_app = p.sign(cmd, RP, app, 0x05, "webauthn.get");
+        assert!(verify_assertion(cmd, &by_app, &m, RP, &[ORIGIN, app]).is_ok());
+        assert!(verify_assertion(cmd, &by_app, &m, RP, &[ORIGIN]).is_err(), "actions are the website's alone");
+        let other = p.sign(cmd, RP, "android:apk-key-hash:AAAA", 0x05, "webauthn.get");
+        assert!(verify_assertion(cmd, &other, &m, RP, &[ORIGIN, app]).is_err(), "another app");
+        // The website vouches for the same certificate.
+        let site = include_str!("../../../site/src/android.js");
+        let hex = site.split("const CERTS = ['").nth(1).unwrap().split('\'').next().unwrap();
+        let cert: Vec<u8> = hex.split(':').map(|h| u8::from_str_radix(h, 16).unwrap()).collect();
+        assert_eq!(app, format!("android:apk-key-hash:{}", b64url(&cert)));
+    }
+
+    #[test]
+    fn what_the_android_app_asks_to_open_is_what_a_computer_takes() {
+        let p = Passkey::new();
+        let hash = grant_hash("secret");
+        let (cmd, options) = crate::account::signin::open_command("abc", &hash).unwrap();
+        let c: Command = serde_json::from_str(&cmd).unwrap();
+        assert_eq!((c.v, c.host.as_str(), c.action.as_str(), &c.arg), (1, "abc", "open", &hash));
+        assert!(c.exp > now() && c.exp <= now() + COMMAND_SECS && c.nonce.len() >= 16);
+        assert_eq!((options["rpId"].as_str(), options["userVerification"].as_str()), (Some(rp_id().as_str()), Some("required")));
+        // The passkey signs the options' challenge: the same as signing this command.
+        assert_eq!(options["challenge"], b64url(digest::digest(&digest::SHA256, cmd.as_bytes()).as_ref()));
+        let app = crate::wire::ANDROID_ORIGINS[0];
+        assert!(verify_assertion(&cmd, &p.sign(&cmd, &rp_id(), app, 0x05, "webauthn.get"), &[p.manager()], &rp_id(), &[app]).is_ok());
     }
 
     #[test]

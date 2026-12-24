@@ -503,3 +503,74 @@ test('an account keeps a policy: only its own fields, sized and typed, its own, 
   await browser.call('/api/account', { method: 'DELETE' });
   assert.equal((await signIn(new Browser(), key)).body.unknown, true);
 });
+
+// ---- The Android app: the same passkeys, asked for by the app itself ----
+
+const APP_ORIGIN = 'android:apk-key-hash:mXjbrkFQjMcV132EJBRHhckMhUhu7cR87n466oS75-8';
+
+async function appCall(path, { method = 'GET', body, token } = {}) {
+  const res = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { ...(body && { 'content-type': 'application/json' }), ...(token && { authorization: `Bearer ${token}` }) },
+    body: body && JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function appSignIn(key, opts = {}) {
+  const { body: options } = await appCall('/api/app/challenge', { method: 'POST', body: {} });
+  return appCall('/api/app/session', { method: 'POST', body: { name: 'Pixel', ...(await key.asserted(options, { origin: APP_ORIGIN, ...opts })) } });
+}
+
+test('the site vouches for the Android app, by the certificate its passkeys name', async () => {
+  const res = await fetch(`${BASE}/.well-known/assetlinks.json`, { redirect: 'manual' });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /^application\/json/);
+  const [{ relation, target }] = await res.json();
+  assert.ok(relation.includes('delegate_permission/common.get_login_creds'));
+  assert.equal(target.package_name, 'dev.glassdesk.app');
+  const hash = Buffer.from(target.sha256_cert_fingerprints[0].replaceAll(':', ''), 'hex').toString('base64url');
+  assert.equal(`android:apk-key-hash:${hash}`, APP_ORIGIN);
+});
+
+test('a passkey signs the Android app in without a browser, and only that app', async () => {
+  const { browser, key, account } = await newAccount();
+  const { status, body } = await appSignIn(key, { userHandle: account });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual((await appCall('/api/app/computers', { token: body.token })).body, { computers: [] });
+  assert.deepEqual((await browser.call('/api/account/apps')).body.apps.map((a) => a.name), ['Pixel']);
+
+  // Another app, or a web page, answering here; the app's answer on the web's side.
+  assert.equal((await appSignIn(key, { origin: 'android:apk-key-hash:AAAA' })).status, 400);
+  assert.equal((await appSignIn(key, { origin: BASE })).status, 400);
+  assert.equal((await signIn(new Browser(), key, { origin: APP_ORIGIN })).status, 400);
+  // For another site, tampered with, or on no account.
+  assert.equal((await appSignIn(key, { rpId: 'evil.example' })).status, 400);
+  assert.equal((await appSignIn(key, { tamper: true })).status, 401);
+  assert.equal((await appSignIn(await Passkey.make())).body.unknown, true);
+  // Once.
+  const { body: options } = await appCall('/api/app/challenge', { method: 'POST', body: {} });
+  const answer = { name: 'Pixel', ...(await key.asserted(options, { origin: APP_ORIGIN })) };
+  assert.equal((await appCall('/api/app/session', { method: 'POST', body: answer })).status, 200);
+  assert.equal((await appCall('/api/app/session', { method: 'POST', body: answer })).status, 400);
+});
+
+test('the Android app passes on an opening for its own computers, and nothing else', async () => {
+  const host = await hostKey();
+  const { browser, key } = await newAccount();
+  await browser.call('/api/account/computers', { method: 'POST', body: { claim: (await host.claim()).code } });
+  const { token } = (await appSignIn(key)).body;
+  const id = (await appCall('/api/app/computers', { token })).body.computers[0].id;
+  const assertion = { id: 'a', clientDataJSON: 'b', authenticatorData: 'c', signature: 'd' };
+  const send = (cmd, t = token) => appCall(`/api/app/computers/${id}/open`, { method: 'POST', body: { cmd, assertion }, token: t });
+
+  // It got as far as the computer, which is offline.
+  const offline = await send('{"action":"open"}');
+  assert.equal(offline.status, 409);
+  assert.match(offline.body.error, /offline/);
+  assert.equal((await send('{"action":"restart_computer"}')).status, 403);
+  assert.equal((await send('not json')).status, 403);
+  assert.equal((await send('{"action":"open"}', null)).status, 401);
+  const { key: stranger } = await newAccount();
+  assert.equal((await send('{"action":"open"}', (await appSignIn(stranger)).body.token)).status, 404);
+});

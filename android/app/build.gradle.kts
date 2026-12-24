@@ -109,6 +109,9 @@ dependencies {
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.credentials)
+    // Passkeys before Android 14, which has them itself.
+    implementation(libs.androidx.credentials.play)
     implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.compose)
     implementation(libs.androidx.lifecycle.viewmodel)

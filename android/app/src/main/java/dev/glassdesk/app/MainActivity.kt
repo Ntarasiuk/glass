@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
                     openLink = model::openLink,
                     refresh = model::refresh,
                     signIn = model::signIn,
+                    signInBrowser = model::signInBrowser,
                     signOut = model::signOut,
                     turnOnTailscale = model::turnOnTailscale,
                     scan = ::scan,
@@ -75,13 +76,21 @@ class MainActivity : ComponentActivity() {
 
     private fun on(event: Event) {
         when (event) {
+            is Event.AskPasskey -> lifecycleScope.launch {
+                try {
+                    event.answer.complete(askPasskey(this@MainActivity, event.options))
+                } finally {
+                    // This screen went away under it.
+                    event.answer.complete(Answer.Cancelled)
+                }
+            }
             is Event.OpenPage -> openPage(this, event.url)
             is Event.Connect -> startActivity(SessionActivity.intent(this, event.target, event.name))
             is Event.Say -> lifecycleScope.launch {
                 snackbar.currentSnackbarData?.dismiss()
                 snackbar.showSnackbar(event.text)
             }
-            Event.SignedIn -> backTo(this)
+            Event.BackFromPage -> backTo(this)
             Event.OpenTailscale -> openTailscale(this)
         }
     }

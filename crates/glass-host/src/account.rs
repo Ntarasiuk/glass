@@ -6,7 +6,7 @@
 //!
 //! The Glass app can sign in to that account too: see `signin`.
 
-mod signin;
+pub(crate) mod signin;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::json;

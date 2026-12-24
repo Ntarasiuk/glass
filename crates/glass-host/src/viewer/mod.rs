@@ -195,6 +195,10 @@ pub struct Viewer {
     /// The page where the passkey says yes, for the window to open (once).
     pub passkey_url: Mutex<Option<String>>,
     passkey_asked: AtomicBool,
+    /// The same yes, for the app to ask the passkey for itself: which computer, and the origins
+    /// it takes answers from. (With `passkey_url`; none when only the page will do.)
+    #[cfg(target_os = "android")]
+    passkey_open: Mutex<Option<(String, Vec<String>)>>,
     changed: Notify,
     /// A change is waiting to be drawn (so a burst of frames wakes the window once).
     dirty: AtomicBool,
@@ -235,6 +239,8 @@ impl Viewer {
             },
             passkey_url: Mutex::new(None),
             passkey_asked: AtomicBool::new(false),
+            #[cfg(target_os = "android")]
+            passkey_open: Mutex::new(None),
             changed: Notify::new(),
             dirty: AtomicBool::new(false),
             last_tick: Mutex::new(None),
@@ -321,6 +327,18 @@ impl Viewer {
 
     pub fn displays(&self) -> Vec<Value> {
         self.displays.lock().unwrap().clone()
+    }
+
+    /// Whose passkey answers the computer takes, if this app may ask for one itself.
+    #[cfg(target_os = "android")]
+    pub fn passkey_origins(&self) -> Vec<String> {
+        self.passkey_open.lock().unwrap().as_ref().map(|(_, o)| o.clone()).unwrap_or_default()
+    }
+
+    /// The computer to open and the hash of this session's secret, for the passkey to sign.
+    #[cfg(target_os = "android")]
+    pub fn passkey_open(&self) -> Option<(String, String)> {
+        self.passkey_open.lock().unwrap().as_ref().map(|(host, _)| (host.clone(), crate::actions::grant_hash(&self.grant)))
     }
 
     /// The host's welcome: its features, permissions and OS.

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -27,8 +28,12 @@ data class Home(
     /** Asked to turn on, and not on yet. */
     val turningOn: Boolean = false,
     val signedIn: Boolean = false,
-    /** Waiting for the passkey, in the browser. */
+    /** Waiting for the passkey. */
     val signingIn: Boolean = false,
+    /** In the browser, that is. */
+    val inBrowser: Boolean = false,
+    /** Closed without one: it may not be on this phone, or there's no account yet. */
+    val offerBrowser: Boolean = false,
     /** The first look at everything is done. */
     val looked: Boolean = false,
     val computers: List<Computer> = emptyList(),
@@ -36,17 +41,21 @@ data class Home(
 
 /** What the screen does once. */
 sealed interface Event {
+    /** For the passkey, with WebAuthn's request options. */
+    class AskPasskey(val options: String, val answer: CompletableDeferred<Answer>) : Event
     data class OpenPage(val url: String) : Event
     data class Connect(val target: String, val name: String) : Event
     data class Say(val text: String) : Event
-    /** Signed in: back from the browser. */
-    data object SignedIn : Event
+    /** Signed in there. */
+    data object BackFromPage : Event
     data object OpenTailscale : Event
 }
 
 private const val REFRESH_MS = 15_000L
 /** How long Tailscale gets to turn on by itself before it's opened. */
 private const val TURN_ON_MS = 5_000L
+/** How long the site takes an answer for. */
+private const val PASSKEY_MS = 300_000L
 
 class HomeModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
@@ -226,24 +235,56 @@ class HomeModel(app: Application) : AndroidViewModel(app) {
 
     // ---- The account ----
 
-    fun signIn() {
+    fun signIn() = signIn(state.value.inBrowser)
+
+    fun signInBrowser() = signIn(true)
+
+    private fun signIn(browser: Boolean) {
+        // The passkey's sheet is on its way.
+        if (state.value.signingIn && !state.value.inBrowser) return
         signIn?.cancel()
         signIn = viewModelScope.launch {
             state.update { it.copy(signingIn = true) }
             try {
-                val started = withContext(Dispatchers.IO) { ok(Native.signIn()) as JSONObject }
-                out.send(Event.OpenPage(started.getString("url")))
-                while (withContext(Dispatchers.IO) { ok(Native.signInDone()) } != true) delay(1000)
-                state.update { it.copy(signedIn = true) }
-                out.send(Event.SignedIn)
+                when (val answer = if (browser) Answer.UseBrowser else passkey()) {
+                    Answer.Cancelled -> return@launch state.update { it.copy(offerBrowser = true) }
+                    is Answer.Signed -> withContext(Dispatchers.IO) { ok(Native.passkeySignIn(answer.json)) }
+                    Answer.UseBrowser -> inBrowser()
+                }
+                state.update { it.copy(signedIn = true, offerBrowser = false) }
                 lookAtAccount()
                 lookOnTailnet()
             } catch (e: GlassException) {
+                // That passkey may be for an account that's gone: the website can say so, and make another.
+                if (!browser) state.update { it.copy(offerBrowser = true) }
                 out.send(Event.Say(e.message!!))
             } finally {
-                state.update { it.copy(signingIn = false) }
+                // Unless it was started over since.
+                if (signIn == coroutineContext[Job]) state.update { it.copy(signingIn = false, inBrowser = false) }
             }
         }
+    }
+
+    /** The passkey's answer, asked for here. */
+    private suspend fun passkey(): Answer {
+        val options = try {
+            withContext(Dispatchers.IO) { ok(Native.passkeyOptions()) }
+        } catch (_: GlassException) {
+            // A site from before apps could ask.
+            return Answer.UseBrowser
+        }
+        val answer = CompletableDeferred<Answer>()
+        out.send(Event.AskPasskey(options.toString(), answer))
+        return withTimeoutOrNull(PASSKEY_MS) { answer.await() } ?: Answer.Cancelled
+    }
+
+    /** Signs in on the website, which also makes new accounts. */
+    private suspend fun inBrowser() {
+        val started = withContext(Dispatchers.IO) { ok(Native.signIn()) as JSONObject }
+        state.update { it.copy(inBrowser = true) }
+        out.send(Event.OpenPage(started.getString("url")))
+        while (withContext(Dispatchers.IO) { ok(Native.signInDone()) } != true) delay(1000)
+        out.send(Event.BackFromPage)
     }
 
     fun signOut() {

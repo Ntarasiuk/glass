@@ -6,6 +6,7 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ### Android app
 
+- **Your passkey, without the browser.** Signing in and opening a computer now show Android's own passkey sheet, in the app. The browser is still there for a phone without your passkey, a new account, or a computer whose Glass is older.
 - **No more black screen after coming back to the app.** If the connection dropped while the app was in the background, the computer could be told not to send its picture: taps still worked, on a black screen.
 - **Two fingers scroll what's under the arrow you see.** Used as a trackpad, they could scroll wherever the computer's own pointer was, such as on another display.
 - **Typing on a Mac no longer depends on its keyboard.** Letters went as key presses, which an input method (Pinyin, say) could compose into something else. They now go as text; shortcuts still go as keys.

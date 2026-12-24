@@ -29,6 +29,12 @@ object Native {
     /** The page to sign in at. Blocking, as is all of the account. */
     external fun signIn(): String
     external fun signInDone(): String
+    /** What to have [askPasskey] ask to sign in, and signing in with its answer. */
+    external fun passkeyOptions(): String
+    external fun passkeySignIn(answer: String): String
+    /** The same to open the computer a session waits for: `{cmd, options}`, then both back. */
+    external fun openOptions(session: Long): String
+    external fun openWith(session: Long, cmd: String, answer: String): String
     external fun signedIn(): Boolean
     external fun accountComputers(): String
     external fun signOut()

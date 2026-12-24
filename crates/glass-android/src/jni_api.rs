@@ -179,6 +179,44 @@ extern "system" fn Java_dev_glassdesk_app_Native_signInDone(mut env: JNIEnv, _: 
     answer(&mut env, r)
 }
 
+/// What to ask the passkey to sign in, without a browser. Blocking.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_glassdesk_app_Native_passkeyOptions(mut env: JNIEnv, _: JObject) -> jstring {
+    let r = signin::passkey_options();
+    answer(&mut env, r)
+}
+
+/// Signs in with what the passkey answered. Blocking.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_glassdesk_app_Native_passkeySignIn(mut env: JNIEnv, _: JObject, passkey: JString) -> jstring {
+    let passkey = text(&mut env, &passkey);
+    let r = serde_json::from_str(&passkey).map_err(Into::into).and_then(|a| signin::with_passkey(&a)).map(|()| Value::Null);
+    answer(&mut env, r)
+}
+
+/// What to ask the passkey to open the computer a session is waiting for: `{cmd, options}`.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_glassdesk_app_Native_openOptions(mut env: JNIEnv, _: JObject, id: jlong) -> jstring {
+    let r = session(id)
+        .and_then(|s| s.viewer.passkey_open())
+        .ok_or_else(|| anyhow::anyhow!("It isn't waiting for a passkey."))
+        .and_then(|(host, hash)| signin::open_command(&host, &hash))
+        .map(|(cmd, options)| json!({ "cmd": cmd, "options": options }));
+    answer(&mut env, r)
+}
+
+/// Opens it with what the passkey answered. Blocking.
+#[unsafe(no_mangle)]
+extern "system" fn Java_dev_glassdesk_app_Native_openWith(mut env: JNIEnv, _: JObject, id: jlong, cmd: JString, passkey: JString) -> jstring {
+    let (cmd, passkey) = (text(&mut env, &cmd), text(&mut env, &passkey));
+    let r = (|| {
+        let (host, _) = session(id).and_then(|s| s.viewer.passkey_open()).ok_or_else(|| anyhow::anyhow!("It isn't waiting for a passkey."))?;
+        signin::open_computer(&host, &cmd, &serde_json::from_str(&passkey)?)?;
+        Ok(Value::Null)
+    })();
+    answer(&mut env, r)
+}
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_glassdesk_app_Native_signedIn(_: JNIEnv, _: JObject) -> jboolean {
     signin::signed_in() as jboolean
@@ -247,7 +285,7 @@ extern "system" fn Java_dev_glassdesk_app_Native_next(mut env: JNIEnv, _: JObjec
         "status": status,
         "msg": msg,
         "needsToken": v.needs_token.load(Ordering::Relaxed),
-        "passkeyUrl": v.passkey_url.lock().unwrap().take(),
+        "passkey": v.passkey_url.lock().unwrap().take().map(|url| json!({ "url": url, "origins": v.passkey_origins() })),
         "confirm": device::take_ask(),
         "os": welcome["host_os"],
         "computer": welcome["computer"],

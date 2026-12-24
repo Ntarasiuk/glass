@@ -28,11 +28,16 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import dev.glassdesk.app.Answer
+import dev.glassdesk.app.GlassException
 import dev.glassdesk.app.GlassTheme
 import dev.glassdesk.app.Native
 import dev.glassdesk.app.Store
+import dev.glassdesk.app.askPasskey
 import dev.glassdesk.app.backTo
+import dev.glassdesk.app.ok
 import dev.glassdesk.app.openPage
+import dev.glassdesk.app.ownOrigin
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,6 +70,10 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
     private var target = JSONObject()
     private var news: Job? = null
     private var said: Job? = null
+    /** Waiting for the passkey. */
+    private var asking: Job? = null
+    /** It didn't do here (closed, or the computer didn't take it): the browser asks when this one is tried again. */
+    private var askInBrowser = false
     /** It got as far as showing the computer. */
     private var wasLive = false
     /** The browser is over this, for a passkey. */
@@ -146,6 +155,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
     private fun connect(intent: Intent) {
         target = JSONObject(intent.getStringExtra(TARGET) ?: return finish())
         screen.name = intent.getStringExtra(NAME).orEmpty()
+        askInBrowser = false
         start()
     }
 
@@ -170,6 +180,7 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
 
     private fun end() {
         news?.cancel()
+        asking?.cancel()
         if (session != 0L) Native.close(session)
         session = 0
     }
@@ -197,9 +208,14 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
         }
         screen.display = n.opt("display")?.toString().orEmpty()
 
-        if (!n.isNull("passkeyUrl")) {
-            pageOpen = true
-            openPage(this, n.getString("passkeyUrl"))
+        // Let in, or it stopped waiting: nothing left to say yes to.
+        if (status == "live" || status == "refused") asking?.cancel()
+        if (!n.isNull("passkey") && status == "connecting") {
+            val p = n.getJSONObject("passkey")
+            val takes = p.getJSONArray("origins")
+            // The computer takes this app's word for the passkey, or only the website's.
+            val here = !askInBrowser && (0 until takes.length()).any { takes.getString(it) == ownOrigin(this) }
+            if (here) openWithPasskey(session, p.getString("url")) else page(p.getString("url"))
         }
         if (!n.isNull("confirm")) confirm(n.getString("confirm"))
         // Each connection is asked anew.
@@ -207,6 +223,38 @@ class SessionActivity : FragmentActivity(), SessionView.Host {
         if (status == "live" && !wasLive) live(n.optString("computer"), if (n.isNull("os")) "" else n.getString("os"))
         val inbox = n.getJSONArray("inbox")
         for (i in 0 until inbox.length()) got(inbox.getJSONObject(i))
+    }
+
+    private fun page(url: String) {
+        pageOpen = true
+        openPage(this, url)
+    }
+
+    /** The passkey says yes to opening this computer, and it lets this device in by itself. */
+    private fun openWithPasskey(id: Long, url: String) {
+        asking?.cancel()
+        asking = lifecycleScope.launch {
+            try {
+                val o = withContext(Dispatchers.IO) { ok(Native.openOptions(id)) as JSONObject }
+                when (val answer = askPasskey(this@SessionActivity, o.getJSONObject("options").toString())) {
+                    is Answer.Signed -> withContext(Dispatchers.IO) { ok(Native.openWith(id, o.getString("cmd"), answer.json)) }
+                    Answer.UseBrowser -> page(url)
+                    Answer.Cancelled -> notHere("It opens with your passkey, or its access token.")
+                }
+            } catch (e: GlassException) {
+                notHere(e.message!!)
+            }
+        }
+    }
+
+    /** No passkey from this app: the computer's access token still gets in, and the browser may. */
+    private fun notHere(why: String) {
+        end()
+        askInBrowser = true
+        screen.status = "refused"
+        screen.message = why
+        screen.needsToken = true
+        screen.offerBrowser = true
     }
 
     private fun live(computer: String, os: String) {

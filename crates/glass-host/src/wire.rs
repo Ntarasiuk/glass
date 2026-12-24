@@ -44,6 +44,18 @@ pub fn grant_hash(secret: &str) -> String {
     b64url(ring::digest::digest(&ring::digest::SHA256, format!("glass-open-grant-v1\n{secret}").as_bytes()).as_ref())
 }
 
+/// Whether `id` is the id of the computer with this public key. An app about to have a passkey
+/// open "that computer" asks first: the id came from whoever is at the other end, and another
+/// computer's would let them in there.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn is_id_of(id: &str, public_key: &str) -> bool {
+    b64url_decode(public_key).is_some_and(|k| !k.is_empty() && id_for(&k) == id)
+}
+
+/// What a passkey's answer names as its origin when Glass for Android asked for it, rather
+/// than the website's page: the certificate that app is signed with (`site/src/android.js`).
+pub const ANDROID_ORIGINS: &[&str] = &["android:apk-key-hash:mXjbrkFQjMcV132EJBRHhckMhUhu7cR87n466oS75-8"];
+
 /// The id a computer with this public key announces itself by on its network (`nearby`).
 pub fn nearby_id(key: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, format!("glass-nearby-v1\n{key}").as_bytes());
@@ -107,5 +119,18 @@ pub fn private(ip: IpAddr) -> bool {
         IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
         // Unique local (fc00::/7) and link-local.
         IpAddr::V6(v6) => v6.segments()[0] & 0xfe00 == 0xfc00 || link_local(ip),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_is_only_its_own_keys() {
+        let (mine, other) = (b64url(&[4; 65]), b64url(&[5; 65]));
+        assert!(is_id_of(&id_for(&[4; 65]), &mine));
+        assert!(!is_id_of(&id_for(&[4; 65]), &other));
+        assert!(!is_id_of("", "") && !is_id_of(&id_for(&[]), "") && !is_id_of(&id_for(&[4; 65]), "not base64!"));
     }
 }

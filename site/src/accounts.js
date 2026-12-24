@@ -9,6 +9,7 @@
 // A computer joins an account only through a claim its host signed (`glass account add`):
 // a one-time code in a link, used here by a signed-in browser.
 
+import { androidOrigins } from './android.js';
 import { fromB64url, hostsOnline, toB64url, verifySigned } from './introducer.js';
 import { visitorId } from './index.js';
 
@@ -28,7 +29,8 @@ const CLAIMS_PER_HOUR = 20;
 const COMPUTERS_PER_ACCOUNT = 32;
 const NAME_MAX = 64;
 // The Glass app signs in through a browser that's signed in: the app opens a link, the
-// browser says yes, the app collects a token. That token only lists computers.
+// browser says yes, the app collects a token. On Android it can ask for the passkey itself.
+// That token only lists computers, and passes on what a passkey signed to open one.
 const APP_LOGIN_MS = 10 * 60_000;
 const APP_LOGINS_PER_HOUR = 20;
 const APP_SESSION_MS = 90 * 86400_000;
@@ -54,7 +56,11 @@ export async function accounts(request, env, url) {
     try {
       if (path === '/api/app/logins' && method === 'POST') return await appLogin(request, env, url);
       if (path === '/api/app/token' && method === 'POST') return await appToken(request, env);
+      if (path === '/api/app/challenge' && method === 'POST') return json(await signInOptions(request, env, url));
+      if (path === '/api/app/session' && method === 'POST') return await appSignIn(request, env, url);
       if (path === '/api/app/computers' && method === 'GET') return await appComputers(request, env);
+      const open = path.match(/^\/api\/app\/computers\/([A-Za-z0-9_-]{22})\/open$/);
+      if (open && method === 'POST') return await appOpen(request, env, open[1]);
       if (path === '/api/app/session' && method === 'DELETE') return await appSignOut(request, env);
     } catch (e) {
       if (e instanceof Refused) return json({ error: e.message, ...e.extra }, e.status);
@@ -123,18 +129,10 @@ async function me(request, env) {
 async function challenge(request, env, url) {
   const { mode } = await body(request);
   if (mode !== 'create' && mode !== 'get') throw new Refused('mode: create or get');
-  const now = Date.now();
-  const visitor = await visitorId(request, env);
-  await env.DB.prepare('DELETE FROM account_challenges WHERE expires < ?').bind(now).run();
-  const open = await env.DB.prepare('SELECT COUNT(*) AS n FROM account_challenges WHERE visitor = ?').bind(visitor).first('n');
-  if (open >= OPEN_CHALLENGES) throw new Refused('Too many tries. Wait a few minutes.', 429);
-  const signedIn = mode === 'create' ? await session(request, env) : null;
-  const account = mode === 'create' ? (signedIn?.account ?? randomB64(16)) : null;
-  const value = randomB64(32);
-  await env.DB.prepare('INSERT INTO account_challenges (challenge, mode, account, expires, visitor) VALUES (?, ?, ?, ?, ?)')
-    .bind(value, mode, account, now + CHALLENGE_MS, visitor)
-    .run();
-  if (mode === 'get') return json({ challenge: value, rpId: url.hostname, userVerification: 'preferred', timeout: CHALLENGE_MS });
+  if (mode === 'get') return json(await signInOptions(request, env, url));
+  const signedIn = await session(request, env);
+  const account = signedIn?.account ?? randomB64(16);
+  const value = await newChallenge(request, env, mode, account);
   const existing = signedIn
     ? (await env.DB.prepare('SELECT id FROM passkeys WHERE account = ?').bind(account).all()).results.map((r) => ({ type: 'public-key', id: r.id }))
     : [];
@@ -150,10 +148,27 @@ async function challenge(request, env, url) {
   });
 }
 
+async function signInOptions(request, env, url) {
+  return { challenge: await newChallenge(request, env, 'get', null), rpId: url.hostname, userVerification: 'preferred', timeout: CHALLENGE_MS };
+}
+
+async function newChallenge(request, env, mode, account) {
+  const now = Date.now();
+  const visitor = await visitorId(request, env);
+  await env.DB.prepare('DELETE FROM account_challenges WHERE expires < ?').bind(now).run();
+  const open = await env.DB.prepare('SELECT COUNT(*) AS n FROM account_challenges WHERE visitor = ?').bind(visitor).first('n');
+  if (open >= OPEN_CHALLENGES) throw new Refused('Too many tries. Wait a few minutes.', 429);
+  const value = randomB64(32);
+  await env.DB.prepare('INSERT INTO account_challenges (challenge, mode, account, expires, visitor) VALUES (?, ?, ?, ?, ?)')
+    .bind(value, mode, account, now + CHALLENGE_MS, visitor)
+    .run();
+  return value;
+}
+
 /** A new passkey: for a new account (signing it in), or added to the signed-in one. */
 async function register(request, env, url) {
   const cred = await body(request);
-  const client = clientData(cred.clientDataJSON, 'webauthn.create', url);
+  const client = clientData(cred.clientDataJSON, 'webauthn.create', [url.origin]);
   const account = await takeChallenge(env, client.challenge, 'create');
   const auth = await authenticatorData(cred.authenticatorData, url);
   if (!(auth.flags & 0x40) || auth.credentialId !== cred.id) throw new Refused('The passkey and its data disagree.');
@@ -182,8 +197,12 @@ async function register(request, env, url) {
 }
 
 async function signIn(request, env, url) {
-  const cred = await body(request);
-  const client = clientData(cred.clientDataJSON, 'webauthn.get', url);
+  return withSession(json({ ok: true }), await startSession(env, await checkSignIn(await body(request), env, url, [url.origin])));
+}
+
+/** The account whose passkey answered, asked by one of `origins`. */
+async function checkSignIn(cred, env, url, origins) {
+  const client = clientData(cred.clientDataJSON, 'webauthn.get', origins);
   await takeChallenge(env, client.challenge, 'get');
   const passkey = await env.DB.prepare('SELECT account, public_key, alg, sign_count FROM passkeys WHERE id = ?').bind(String(cred.id ?? '')).first();
   // The page tells the password manager to drop a passkey whose account is gone.
@@ -195,7 +214,7 @@ async function signIn(request, env, url) {
   // A counter that went backwards is a cloned authenticator (synced passkeys stay at 0).
   if ((auth.signCount || passkey.sign_count) && auth.signCount <= passkey.sign_count) throw new Refused('This passkey looks copied. Use another one.', 401);
   await env.DB.prepare('UPDATE passkeys SET sign_count = ?, used = ? WHERE id = ?').bind(auth.signCount, Date.now(), cred.id).run();
-  return withSession(json({ ok: true }), await startSession(env, passkey.account));
+  return passkey.account;
 }
 
 async function signOut(request, env) {
@@ -369,13 +388,33 @@ async function appToken(request, env) {
   if (!row.account) return json({ pending: true }, 202);
   const taken = await env.DB.prepare('DELETE FROM app_logins WHERE code_hash = ? AND account IS NOT NULL RETURNING account, name').bind(hash).first();
   if (!taken) throw new Refused('That took too long. Sign in again.', 404);
+  return startAppSession(env, taken.account, taken.name);
+}
+
+/** The Android app, with the passkey itself: no browser, so no link to approve. */
+async function appSignIn(request, env, url) {
+  const { name, ...cred } = await body(request);
+  const clean = cleanName(name);
+  if (!clean) throw new Refused('expected name');
+  const account = await checkSignIn(cred, env, url, androidOrigins(env));
+  await roomForApp(env, account);
+  return startAppSession(env, account, clean);
+}
+
+async function startAppSession(env, account, name) {
+  const now = Date.now();
   const token = randomB64(32);
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM app_sessions WHERE account = ? AND expires < ?').bind(taken.account, now),
+    env.DB.prepare('DELETE FROM app_sessions WHERE account = ? AND expires < ?').bind(account, now),
     env.DB.prepare('INSERT INTO app_sessions (token_hash, account, name, created, used, expires) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(await sha256b64(token), taken.account, taken.name, now, now, now + APP_SESSION_MS),
+      .bind(await sha256b64(token), account, name, now, now, now + APP_SESSION_MS),
   ]);
   return json({ token, expires: Math.floor((now + APP_SESSION_MS) / 1000) });
+}
+
+async function roomForApp(env, account) {
+  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM app_sessions WHERE account = ? AND expires > ?').bind(account, Date.now()).first('n');
+  if (n >= APPS_PER_ACCOUNT) throw new Refused('This account has as many apps signed in as it can hold. Sign one out at glassdesk.dev/computers first.');
 }
 
 /** The account a Glass app's token is for: `{ account, hash }` or null. Never a browser's session. */
@@ -402,6 +441,16 @@ async function appComputers(request, env) {
   return json({ computers: results.map((r) => ({ id: r.host_id, key: r.host_key, name: r.name, online: Boolean(online[r.host_id]) })) });
 }
 
+/**
+ * The app opens a computer: its passkey signed that, for that computer, which checks it all
+ * itself. An app's token passes on nothing else (no restarts, no scripts).
+ */
+async function appOpen(request, env, hostId) {
+  const s = await appSession(request, env);
+  if (!s) throw new Refused('Not signed in.', 401);
+  return relay(request, env, s.account, hostId, 'open');
+}
+
 async function appSignOut(request, env) {
   const s = await appSession(request, env);
   if (s) await env.DB.prepare('DELETE FROM app_sessions WHERE token_hash = ?').bind(s.hash).run();
@@ -422,8 +471,7 @@ async function approveAppLogin(request, env) {
   if (!s) throw new Refused('Sign in first.', 401);
   const { code } = await body(request);
   const now = Date.now();
-  const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM app_sessions WHERE account = ? AND expires > ?').bind(s.account, now).first('n');
-  if (n >= APPS_PER_ACCOUNT) throw new Refused('This account has as many apps signed in as it can hold. Sign one out below first.');
+  await roomForApp(env, s.account);
   const row = await env.DB.prepare('UPDATE app_logins SET account = ? WHERE code_hash = ? AND expires > ? AND account IS NULL RETURNING name')
     .bind(s.account, await sha256b64(`app:${code}`), now)
     .first();
@@ -483,7 +531,11 @@ const RELAY_MAX = 4096;
 async function relayToComputer(request, env, hostId, what) {
   const s = await session(request, env);
   if (!s) throw new Refused('Sign in first.', 401);
-  const mine = await env.DB.prepare('SELECT 1 AS x FROM account_computers WHERE account = ? AND host_id = ?').bind(s.account, hostId).first();
+  return relay(request, env, s.account, hostId, what);
+}
+
+async function relay(request, env, account, hostId, what) {
+  const mine = await env.DB.prepare('SELECT 1 AS x FROM account_computers WHERE account = ? AND host_id = ?').bind(account, hostId).first();
   if (!mine) throw new Refused('That computer isn\'t on your account.', 404);
   const text = await request.text();
   if (text.length > RELAY_MAX) throw new Refused('too large', 413);
@@ -495,9 +547,10 @@ async function relayToComputer(request, env, hostId, what) {
   }
   const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
   let payload;
-  if (what === 'action') {
+  if (what === 'action' || what === 'open') {
     const a = b?.assertion;
     if (!str(b?.cmd, 1024) || !a || !['id', 'clientDataJSON', 'authenticatorData', 'signature'].every((k) => str(a[k], 1500))) throw new Refused('expected cmd and a passkey assertion');
+    if (what === 'open' && actionOf(b.cmd) !== 'open') throw new Refused('The app only opens computers.', 403);
     payload = { kind: 'command', cmd: b.cmd, assertion: { id: a.id, clientDataJSON: a.clientDataJSON, authenticatorData: a.authenticatorData, signature: a.signature } };
   } else {
     if (!str(b?.cred, 1024) || !str(b?.key, 200) || !str(b?.mac, 100)) throw new Refused('expected cred, key and mac');
@@ -509,6 +562,14 @@ async function relayToComputer(request, env, hostId, what) {
   });
   const out = await res.json();
   return res.status === 409 || res.status === 429 ? json({ error: out.message }, res.status) : json(out);
+}
+
+function actionOf(cmd) {
+  try {
+    return JSON.parse(cmd)?.action;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Drops reports of computers that are on no account any more (statement for a batch). */
@@ -582,14 +643,14 @@ async function takeChallenge(env, value, mode) {
   return row.account ?? '';
 }
 
-function clientData(b64, type, url) {
+function clientData(b64, type, origins) {
   let data;
   try {
     data = JSON.parse(new TextDecoder().decode(fromB64url(String(b64))));
   } catch {
     throw new Refused('Unreadable passkey response.');
   }
-  if (data.type !== type || data.origin !== url.origin || data.crossOrigin === true) throw new Refused('That passkey response is for another site.');
+  if (data.type !== type || !origins.includes(data.origin) || data.crossOrigin === true) throw new Refused('That passkey response is for another site.');
   return data;
 }
 
