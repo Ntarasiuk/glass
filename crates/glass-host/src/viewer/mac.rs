@@ -7,7 +7,7 @@ use base64::Engine;
 use glass_proto::{CURSOR_BAKED, CURSOR_VISIBLE, CursorPos};
 use objc2::AllocAnyThread;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSCursor, NSImage, NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
+use objc2_app_kit::{NSCursor, NSImage};
 use objc2_foundation::{NSData, NSPoint, NSSize};
 use serde_json::Value;
 
@@ -95,15 +95,11 @@ impl Cursors {
 
 /// Changes each time something is copied on this Mac.
 pub fn clipboard_count() -> isize {
-    NSPasteboard::generalPasteboard().changeCount()
+    crate::clipboard::change_count()
 }
 
 /// This Mac's clipboard: text, HTML, and whether there's an image.
 pub fn clipboard() -> (String, Option<String>, bool) {
-    let pb = NSPasteboard::generalPasteboard();
-    let text = pb.stringForType(unsafe { NSPasteboardTypeString }).map(|s| s.to_string()).unwrap_or_default();
-    let html = pb.stringForType(unsafe { NSPasteboardTypeHTML }).map(|s| s.to_string()).filter(|h| h.len() <= crate::clip::MAX_HTML);
-    let types = pb.types().map(|t| t.iter().map(|t| t.to_string()).collect::<Vec<_>>()).unwrap_or_default();
-    let image = [unsafe { NSPasteboardTypePNG }, unsafe { NSPasteboardTypeTIFF }].iter().any(|t| types.iter().any(|x| *x == t.to_string()));
-    (text, html, image)
+    let (text, html, image) = crate::clipboard::read();
+    (text, html.filter(|h| h.len() <= crate::clip::MAX_HTML), image)
 }
