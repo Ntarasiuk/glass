@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Viewer
+
+- **If your mouse and keyboard stop getting through while the picture keeps going, Glass now notices and fixes it in a few seconds.** It happened on Android phones on cellular, often after two-finger scrolling, and only a reload helped. Thanks to @limchang for [reporting it](https://github.com/Ntarasiuk/glass/issues/355).
+
 ## 0.27.2
 
 December 25, 2026

@@ -470,6 +470,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
     // when it moves the pointer, to tell it whether the pointer is where its mouse is.
     let local_cursor = Arc::new(AtomicBool::new(false));
     let text_focus = Arc::new(crate::text_focus::Watch::default());
+    let input_seen = Arc::new(InputSeen::default());
     let driver = crate::cursor::new_driver();
     let mut cursor = crate::cursor::subscribe();
     let mut audio = shared.audio.subscribe();
@@ -653,7 +654,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                     last_heard = std::time::Instant::now();
                     match dgram.first() {
                         Some(&KIND_PING) => {
-                            if let Some(pong) = glass_proto::pong(&dgram, now_us()) {
+                            if let Some(pong) = glass_proto::pong(&dgram, now_us(), input_seen.progress()) {
                                 link.other(pong.len());
                                 conn.send_datagram(pong)?;
                             }
@@ -723,6 +724,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         mic_on: mic_on.clone(),
                         local_cursor: local_cursor.clone(),
                         text_focus: text_focus.clone(),
+                        input_seen: input_seen.clone(),
                         driver,
                         acking: acking.clone(),
                         app: app_gate.clone(),
@@ -755,6 +757,7 @@ async fn session(incoming: IncomingSession, shared: Arc<Shared>) -> Result<()> {
                         mic_on: mic_on.clone(),
                         local_cursor: local_cursor.clone(),
                         text_focus: text_focus.clone(),
+                        input_seen: input_seen.clone(),
                         driver,
                         acking: acking.clone(),
                         app: app_gate.clone(),
@@ -800,6 +803,8 @@ struct SessionCtx {
     local_cursor: Arc<AtomicBool>,
     /// Tells the viewer when a text field gets the keyboard (crate::text_focus).
     text_focus: Arc<crate::text_focus::Watch>,
+    /// How far its input has been read, for the pongs.
+    input_seen: Arc<InputSeen>,
     /// Who this session is when it moves the pointer (`crate::cursor::moved_by`).
     driver: u64,
     /// The viewer acknowledges frames: its bitrate comes from those, not its reports.
@@ -3262,6 +3267,39 @@ fn app_input(ctx: &SessionCtx, ev: &InputEvent, held: &std::collections::HashSet
     true
 }
 
+/// A session's input stream. A viewer whose stream stops getting through opens another
+/// (web/worker.js), which takes over from it.
+#[derive(Default)]
+struct InputSeen {
+    /// The newest one's id, and how many there have been.
+    newest: tokio::sync::watch::Sender<(u64, u32)>,
+    events: std::sync::atomic::AtomicU32,
+    busy: AtomicBool,
+}
+
+impl InputSeen {
+    /// Makes this stream the session's input. None if a newer one already is.
+    fn take_over(&self, id: u64) -> Option<tokio::sync::watch::Receiver<(u64, u32)>> {
+        let newer = self.newest.send_if_modified(|(newest, count)| {
+            if *count > 0 && id <= *newest {
+                return false;
+            }
+            (*newest, *count) = (id, *count + 1);
+            self.events.store(0, Ordering::Relaxed);
+            true
+        });
+        newer.then(|| self.newest.subscribe())
+    }
+
+    fn progress(&self) -> glass_proto::InputProgress {
+        glass_proto::InputProgress {
+            streams: self.newest.borrow().1,
+            events: self.events.load(Ordering::Relaxed),
+            busy: self.busy.load(Ordering::Relaxed),
+        }
+    }
+}
+
 /// Input streams open right now, across viewers.
 static INPUT_STREAMS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -3294,6 +3332,8 @@ async fn uni_stream(ctx: SessionCtx, mut stream: RecvStream) -> Result<()> {
     });
     match tag[0] {
         STREAM_INPUT => {
+            let id = stream.id().into_u64();
+            let Some(mut newest) = ctx.input_seen.take_over(id) else { return Ok(()) };
             info!("{}: input stream open", ctx.conn.remote_address());
             // (A view-only link's input goes nowhere, so it holds nothing down.)
             if perms.input {
@@ -3309,7 +3349,21 @@ async fn uni_stream(ctx: SessionCtx, mut stream: RecvStream) -> Result<()> {
             let mut buttons = std::collections::HashSet::new();
             // Text from an IME or a phone keyboard, put back together from its chunks.
             let mut text = glass_proto::TextReader::default();
-            while stream.read_exact(&mut buf).await.is_ok() {
+            loop {
+                ctx.input_seen.busy.store(false, Ordering::Relaxed);
+                let read = tokio::select! {
+                    read = stream.read_exact(&mut buf) => read.is_ok(),
+                    _ = newest.wait_for(|n| n.0 != id) => false,
+                };
+                if !read {
+                    break;
+                }
+                if crate::testmode::take_input_stuck() {
+                    let _ = newest.wait_for(|n| n.0 != id).await;
+                    break;
+                }
+                ctx.input_seen.busy.store(true, Ordering::Relaxed);
+                ctx.input_seen.events.fetch_add(1, Ordering::Relaxed);
                 // A view-only link's input is read and dropped.
                 if !perms.input {
                     continue;

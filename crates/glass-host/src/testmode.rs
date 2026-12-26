@@ -39,6 +39,8 @@ static DROP_FRAMES: AtomicU32 = AtomicU32::new(0);
 static CORRUPT_NEXT: AtomicBool = AtomicBool::new(false);
 /// Sessions ignore what viewers send as datagrams (pings included): a page gone quiet.
 static DEAF: AtomicBool = AtomicBool::new(false);
+/// The next input event is lost, and its stream isn't read again (`POST /test/input-stuck`).
+static INPUT_STUCK: AtomicBool = AtomicBool::new(false);
 /// Milliseconds to wait for each piece of a file sent or received: a slow link.
 static FILE_DELAY_MS: AtomicU32 = AtomicU32::new(0);
 
@@ -136,6 +138,10 @@ pub fn take_drop() -> bool {
 /// Server hook: true if this frame should be corrupted in flight.
 pub fn deaf() -> bool {
     enabled() && DEAF.load(Ordering::Relaxed)
+}
+
+pub fn take_input_stuck() -> bool {
+    enabled() && INPUT_STUCK.swap(false, Ordering::Relaxed)
 }
 
 pub fn take_corrupt() -> bool {
@@ -973,6 +979,7 @@ pub fn routes(events: broadcast::Sender<ServerMsg>, downloads: PathBuf) -> axum:
         )
         .route("/test/locked", post(|Query(q): Query<PauseQuery>| async move { crate::unlock::fake::lock(q.on) }))
         .route("/test/password", post(|Query(q): Query<PasswordQuery>| async move { crate::unlock::fake::set_password(q.is) }))
+        .route("/test/input-stuck", post(|| async { INPUT_STUCK.store(true, Ordering::Relaxed) }))
         .route("/test/corrupt", post(|| async { CORRUPT_NEXT.store(true, Ordering::Relaxed) }))
         .route(
             "/test/slow-files",

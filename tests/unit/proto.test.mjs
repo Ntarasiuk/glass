@@ -51,6 +51,12 @@ test('ping / pong round trip', () => {
   pong.set(p.subarray(8, 16), 8);
   new DataView(pong.buffer).setBigUint64(16, 99n, true);
   assert.deepEqual(readPong(new DataView(pong.buffer)), { clientMs: 1234.5, hostUs: 99 });
+  const withInput = new Uint8Array(32);
+  withInput.set(pong);
+  withInput[1] = 1;
+  new DataView(withInput.buffer).setUint32(24, 2, true);
+  new DataView(withInput.buffer).setUint32(28, 7, true);
+  assert.deepEqual(readPong(new DataView(withInput.buffer)).input, { busy: true, streams: 2, events: 7 });
 });
 
 test('mic packets match the host audio layout', async () => {

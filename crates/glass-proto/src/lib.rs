@@ -393,16 +393,31 @@ impl CursorPos {
 }
 
 /// PING: kind u8 | pad [u8; 7] | client_ms f64
-/// PONG: kind u8 | pad [u8; 7] | client_ms f64 (echoed) | host_us u64
-pub fn pong(ping: &[u8], host_us: u64) -> Option<[u8; 24]> {
+/// PONG: kind u8 | busy u8 | pad [u8; 6] | client_ms f64 (echoed) | host_us u64
+///     | input_streams u32 | input_events u32
+pub fn pong(ping: &[u8], host_us: u64, input: InputProgress) -> Option<[u8; 32]> {
     if ping.len() < 16 || ping[0] != KIND_PING {
         return None;
     }
-    let mut out = [0u8; 24];
+    let mut out = [0u8; 32];
     out[0] = KIND_PONG;
+    out[1] = u8::from(input.busy);
     out[8..16].copy_from_slice(&ping[8..16]);
     out[16..24].copy_from_slice(&host_us.to_le_bytes());
+    out[24..28].copy_from_slice(&input.streams.to_le_bytes());
+    out[28..32].copy_from_slice(&input.events.to_le_bytes());
     Some(out)
+}
+
+/// How far the host has read a viewer's input, so the viewer can tell when it isn't
+/// getting through.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct InputProgress {
+    /// Input streams this session has opened; `events` is about the newest.
+    pub streams: u32,
+    pub events: u32,
+    /// Still acting on the last event (typing a long text): not reading, but not stuck.
+    pub busy: bool,
 }
 
 pub const INPUT_EVENT_LEN: usize = 12;
@@ -754,7 +769,9 @@ mod tests {
         let mut ping = [0u8; 16];
         ping[0] = KIND_PING;
         ping[8..16].copy_from_slice(&1234.5f64.to_le_bytes());
-        let p = pong(&ping, 99).unwrap();
+        let input = InputProgress { streams: 2, events: 7, busy: true };
+        let p = pong(&ping, 99, input).unwrap();
+        assert_eq!((p[1], &p[24..28], &p[28..32]), (1, &2u32.to_le_bytes()[..], &7u32.to_le_bytes()[..]));
         assert_eq!(p[0], KIND_PONG);
         assert_eq!(f64::from_le_bytes(p[8..16].try_into().unwrap()), 1234.5);
         assert_eq!(u64::from_le_bytes(p[16..24].try_into().unwrap()), 99);
