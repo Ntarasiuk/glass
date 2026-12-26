@@ -119,7 +119,10 @@ export function ping(nowMs) {
 }
 
 export function readPong(view) {
-  return { clientMs: view.getFloat64(8, true), hostUs: Number(view.getBigUint64(16, true)) };
+  const pong = { clientMs: view.getFloat64(8, true), hostUs: Number(view.getBigUint64(16, true)) };
+  // How far the host has read our input (older hosts don't say).
+  if (view.byteLength >= 32) pong.input = { busy: view.getUint8(1) === 1, streams: view.getUint32(24, true), events: view.getUint32(28, true) };
+  return pong;
 }
 
 export function inputEvent(kind, { button = 0, keycode = 0, a = 0, b = 0 } = {}) {

@@ -2,7 +2,7 @@
 // an attempt, what holds a viewer back, and that nothing reaches a host it has left.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { KIND_KEYFRAME_REQUEST } from '../../web/proto.js';
+import { Input, inputEvent, KIND_KEYFRAME_REQUEST, KIND_PONG } from '../../web/proto.js';
 
 const realNow = performance.now.bind(performance);
 let skew = 0;
@@ -35,6 +35,7 @@ class FakeTransport {
       writable: new WritableStream({ write: (d) => { this.datagramsOut.push(d); } }),
     };
     this.datagramsOut = [];
+    this.uni = []; // what each one-way stream was sent
     this.incomingUnidirectionalStreams = new ReadableStream({ start: (c) => { this.incomingIn = c; } });
     FakeTransport.made.push(this);
   }
@@ -57,7 +58,20 @@ class FakeTransport {
   }
   async createUnidirectionalStream() {
     if (this.isClosed) throw new Error('transport closed');
-    return new WritableStream({ write() {} });
+    const stream = { chunks: [], aborted: false };
+    this.uni.push(stream);
+    return new WritableStream({ write: (c) => { stream.chunks.push(c); }, abort: () => { stream.aborted = true; } });
+  }
+  /** A pong saying how far the host has read our input. */
+  pong({ streams, events, busy = false }) {
+    const view = new DataView(new ArrayBuffer(32));
+    view.setUint8(0, KIND_PONG);
+    view.setUint8(1, busy ? 1 : 0);
+    view.setFloat64(8, performance.now(), true);
+    view.setUint32(24, streams, true);
+    view.setUint32(28, events, true);
+    this.dgramIn.enqueue(new Uint8Array(view.buffer));
+    return pause(3);
   }
   /** A control message from the host. */
   say(msg) {
@@ -286,5 +300,51 @@ test('a stopped mic\'s worklet is told to stop, and a new one replaces it', asyn
   w.send({ type: 'mic', on: false });
   assert.deepEqual(told[1], [second, 'stop']);
   assert.ok(second.closed);
+  w.leave();
+});
+
+const move = () => ({ type: 'input', bytes: inputEvent(Input.MOVE, { a: 0.5, b: 0.5 }) });
+async function withInput() {
+  const w = await startWorker();
+  const [a] = w.transports;
+  a.open();
+  await until(() => a.uni[0]?.chunks.length === 1, 'input stream');
+  return { w, a };
+}
+
+test('input the host stops reading moves to a new stream; if that sticks too, it reconnects', async () => {
+  const { w, a } = await withInput();
+  for (let i = 0; i < 3; i++) w.send(move());
+  await a.pong({ streams: 1, events: 1 });
+  await a.pong({ streams: 1, events: 1 });
+  skew += 2100;
+  await a.pong({ streams: 1, events: 1 });
+  await until(() => a.uni.length === 2, 'new input stream');
+  assert.equal(a.uni[0].aborted, true);
+  w.send(move());
+  await until(() => a.uni[1].chunks.length === 2, 'input on the new stream');
+  // The old stream's count says nothing about the new one.
+  await a.pong({ streams: 1, events: 1 });
+  skew += 2100;
+  await a.pong({ streams: 1, events: 1 });
+  await until(() => w.transports.length === 2, 'reconnect');
+  w.leave();
+});
+
+test('input that is only slow, or a host busy typing, keeps its stream', async () => {
+  const { w, a } = await withInput();
+  for (let i = 0; i < 9; i++) w.send(move());
+  for (let read = 1; read < 4; read++) {
+    await a.pong({ streams: 1, events: read });
+    skew += 1500;
+  }
+  for (let i = 0; i < 3; i++) {
+    await a.pong({ streams: 1, events: 4, busy: true });
+    skew += 3000;
+  }
+  await a.pong({ streams: 1, events: 9 });
+  skew += 9000;
+  await a.pong({ streams: 1, events: 9 });
+  assert.equal(a.uni.length, 1);
   w.leave();
 });

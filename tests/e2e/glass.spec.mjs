@@ -411,6 +411,26 @@ test.describe('input', () => {
     expect((await keys(host, 'keyup')).filter((k) => k === K.Cmd)).toHaveLength(1);
   });
 
+  it('input that stops getting through carries on by itself, with nothing left held', async ({ page, host }) => {
+    await page.goto(host.url());
+    await expectVideo(page);
+    await host.clearInput();
+    await page.keyboard.down('Shift');
+    await expect.poll(async () => (await host.input('keydown')).events.length).toBe(1);
+    await fetch(`${host.base}/test/input-stuck`, { method: 'POST' });
+    await page.mouse.move(300, 300);
+    await page.mouse.move(320, 320);
+    // The host lets go of what the stuck stream held.
+    await expect.poll(async () => (await host.input('keyup')).events.length, { timeout: 10_000 }).toBeGreaterThan(0);
+    await expect.poll(() => host.clientLog(/input stuck/).length).toBe(1);
+    await page.keyboard.up('Shift');
+    await host.clearInput();
+    await page.keyboard.press('b');
+    await expect.poll(async () => (await host.input('keydown')).events.length).toBe(1);
+    // The same session: no reconnect.
+    expect(host.clientLog('transport ready')).toHaveLength(1);
+  });
+
   test('a Linux host gets keys as typed and no Mac shortcuts menu', async ({ page }) => {
     const host = await new Host({ os: 'linux' }).start();
     try {

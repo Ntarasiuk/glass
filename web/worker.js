@@ -2,7 +2,7 @@
 // so none of the video path touches the main thread.
 
 import {
-  AUDIO_HEADER_LEN, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_KEYFRAME_REQUEST, KIND_PONG, KIND_VIDEO, micPacket, ping, readAudioHeader, readPong, readVideoHeader, KIND_CURSOR, readCursor, frameAck, KIND_NACK, nack, KIND_PARITY, PARITY_HEADER_LEN,
+  AUDIO_HEADER_LEN, INPUT_EVENT_LEN, KIND_AUDIO, KIND_AUDIO_OPUS, KIND_KEYFRAME_REQUEST, KIND_PONG, KIND_VIDEO, micPacket, ping, readAudioHeader, readPong, readVideoHeader, KIND_CURSOR, readCursor, frameAck, KIND_NACK, nack, KIND_PARITY, PARITY_HEADER_LEN,
 } from './proto.js';
 import { VideoStream, probeCodecs, probeDecoders, setDecoderStep } from './video-stream.js';
 import { RtcTransport } from './rtc-transport.js';
@@ -21,6 +21,9 @@ const PRECONNECT_MAX_MS = 8000;
 const SILENCE_TIMEOUT_MS = 3000;
 // Until the first picture: reconnecting only restarts a large keyframe that's on its way.
 const FIRST_SILENCE_TIMEOUT_MS = 10000;
+// The host answers pings but reads no more of our input: its stream is stuck (seen in
+// Chromium on Android, on cellular).
+const INPUT_STUCK_MS = 2000;
 const NACK_TICK_MS = 20;
 const MIC_AFTER_MS = 500;
 const SOUND_WAIT_MS = 6000;
@@ -78,6 +81,9 @@ let aborted = false; // this session or attempt was ended on purpose: see endAtt
 let attemptAt = 0; // when this attempt started
 let datagramWriter;
 let inputWriter;
+// The input stream in use: events sent on it, how many the host has read, since when it's
+// been behind without reading any, and the streams the host had seen before this one.
+let input = { sent: 0, read: 0, stuckAt: undefined, before: 0, replaced: false, failed: false };
 let bench; // BenchProbe, when the page asked for it (bench/ only)
 let sawFrame = false; // this connection has drawn a picture
 let soundWaiting = false; // sound and the mic start after the first picture
@@ -185,7 +191,7 @@ self.onmessage = async ({ data }) => {
     streamCount = data.count;
     for (const s of streams.slice(data.count)) s?.release();
   } else if (data.type === 'input') {
-    inputWriter?.write(data.bytes).catch(() => {});
+    sendInput(data.bytes);
   } else if (data.type === 'control') {
     sendControl(data.msg);
   } else if (data.type === 'localCursor') {
@@ -381,10 +387,8 @@ async function connect() {
   if (!visible) sendControl({ t: 'video', on: false });
   readControl(control.readable, session).catch((e) => log('warn', `control read ended: ${e.message ?? e}`));
 
-  const inputStream = await transport.createUnidirectionalStream();
+  await openInput(session);
   stillWanted();
-  inputWriter = inputStream.getWriter();
-  inputWriter.write(new Uint8Array([STREAM_INPUT]));
   acceptIncoming(transport).catch(() => {});
 
   const reader = transport.datagrams.readable.getReader();
@@ -813,7 +817,7 @@ function playDecoded(audio) {
 
 function onPong(view) {
   const now = performance.now();
-  const { clientMs, hostUs } = readPong(view);
+  const { clientMs, hostUs, input: seen } = readPong(view);
   const rtt = now - clientMs;
   clockSamples.push({ rtt, offsetUs: hostUs - ((clientMs + now) / 2) * 1000 });
   if (clockSamples.length > CLOCK_SAMPLES) clockSamples.shift();
@@ -821,6 +825,53 @@ function onPong(view) {
   clockOffsetUs = best.offsetUs;
   clockSynced = true;
   rttMs = rtt;
+  if (seen) checkInput(seen, now);
+}
+
+async function openInput(session, before = 0) {
+  input = { sent: 0, read: 0, stuckAt: undefined, before, replaced: before > 0, failed: false };
+  inputWriter = undefined;
+  const stream = await session.createUnidirectionalStream();
+  if (transport !== session) return;
+  inputWriter = stream.getWriter();
+  inputWriter.write(new Uint8Array([STREAM_INPUT])).catch(() => {});
+}
+
+function sendInput(bytes) {
+  const on = input;
+  // (Counted while a replacement is still opening too: that can hang as well.)
+  if (inputWriter || on.replaced) on.sent += bytes.length / INPUT_EVENT_LEN;
+  if (!inputWriter) return;
+  inputWriter.write(bytes).catch((e) => {
+    if (on.failed || on !== input || !inputWriter) return;
+    on.failed = true;
+    log('warn', `input write failed: ${e?.message ?? e}`);
+  });
+}
+
+/** Input that stops getting through goes on a new stream; if that doesn't either, reconnect. */
+function checkInput(seen, now) {
+  if (!seen.streams) return; // not signed in yet
+  const read = seen.streams > input.before ? seen.events : 0;
+  const moved = read > input.read;
+  input.read = Math.max(input.read, read);
+  if (moved) input.replaced = false;
+  if (moved || seen.busy || input.read >= input.sent) {
+    input.stuckAt = undefined;
+    return;
+  }
+  input.stuckAt ??= now;
+  if (now - input.stuckAt < INPUT_STUCK_MS) return;
+  const state = { sent: input.sent, read: input.read, rtt: Math.round(rttMs) };
+  if (input.replaced) {
+    log('warn', 'input is stuck on a new stream too', state);
+    kill?.('input stuck');
+    return;
+  }
+  log('warn', 'input stuck: opening a new stream', state);
+  // What was waiting on the old one is dropped: a click seconds late could land on anything.
+  inputWriter?.abort().catch(() => {});
+  openInput(transport, seen.streams).catch((e) => log('warn', `new input stream failed: ${e?.message ?? e}`));
 }
 
 /** Sound, then the mic a moment later: after the picture, which needs the link more. */
