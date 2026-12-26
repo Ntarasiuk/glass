@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Mac
+
+- **Copying on the Mac no longer crashes Glass.** Two parts of it could read the clipboard at the same moment, which macOS doesn't allow; viewers lost the picture while it restarted. Thanks to Andre Filgueiras (@3xcool) for [tracking it down](https://github.com/Ntarasiuk/glass/issues/354).
+
 ## 0.27.1
 
 December 24, 2026
