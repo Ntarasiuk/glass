@@ -18,7 +18,7 @@ bytes = "1.12.1"
 # The computer's sound (Core Audio).
 cpal = "0.18"
 futures-util = "0.3.34"
-glass-proto = { version = "0.30.1", path = "../glass-proto" }
+glass-proto = { version = "0.30.2", path = "../glass-proto" }
 objc2 = "0.6.5"
 objc2-core-foundation = "0.3.2"
 objc2-core-media = "0.3.2"
