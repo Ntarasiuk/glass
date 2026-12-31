@@ -259,3 +259,179 @@ test('a shifted character from a keyboard that reports no Shift (iPhone `@`) bri
   key('keyup', 'Digit2', { key: '2' });
   assert.deepEqual(keys(), [['down', K.Digit2], ['up', K.Digit2]]);
 });
+
+// ---- Shift on the Mac is the one held here, whatever was pressed around it ----
+
+/** Presses and lets go as told, and names the keys that reached the Mac with Shift down. */
+function shiftedOnMac(options, press) {
+  const { key, sent } = setup({ macViewer: false, ...options });
+  press(key);
+  const down = new Set();
+  const typed = [];
+  for (const [kind, code] of sent) {
+    if (kind === Input.KEY_UP) down.delete(code);
+    if (kind !== Input.KEY_DOWN) continue;
+    down.add(code);
+    if (code !== K.ShiftLeft && code !== K.ShiftRight) typed.push([code, down.has(K.ShiftLeft) || down.has(K.ShiftRight)]);
+  }
+  return { typed, down: [...down] };
+}
+
+for (const shift of ['ShiftLeft', 'ShiftRight']) {
+  test(`Caps Lock: ${shift} pressed before the last letter is up still makes a bracket`, () => {
+    const { typed, down } = shiftedOnMac({}, (key) => {
+      key('keydown', 'KeyA', { key: 'A' });
+      key('keydown', shift, { key: 'Shift', shiftKey: true });
+      key('keyup', 'KeyA', { key: 'a', shiftKey: true });
+      key('keydown', 'Digit9', { key: '(', shiftKey: true });
+      key('keyup', 'Digit9', { key: '(', shiftKey: true });
+      key('keyup', shift, { key: 'Shift' });
+    });
+    assert.deepEqual(typed, [[K.KeyA, true], [K.Digit9, true]]);
+    assert.deepEqual(down, []);
+  });
+
+  test(`Caps Lock: a letter after ${shift} came up is still a capital`, () => {
+    const { typed, down } = shiftedOnMac({}, (key) => {
+      key('keydown', 'KeyA', { key: 'A' });
+      key('keydown', shift, { key: 'Shift', shiftKey: true });
+      key('keyup', shift, { key: 'Shift' });
+      key('keydown', 'KeyB', { key: 'B' });
+      key('keyup', 'KeyA', { key: 'A' });
+      key('keyup', 'KeyB', { key: 'B' });
+    });
+    assert.deepEqual(typed, [[K.KeyA, true], [K.KeyB, true]]);
+    assert.deepEqual(down, []);
+  });
+
+  test(`${shift} whose release never came doesn't stay down on the Mac`, () => {
+    // Windows says nothing of the first of two Shifts let go.
+    const { typed, down } = shiftedOnMac({}, (key) => {
+      key('keydown', shift, { key: 'Shift', shiftKey: true });
+      key('keydown', 'BracketLeft', { key: '[' });
+      key('keyup', 'BracketLeft', { key: '[' });
+    });
+    assert.deepEqual(typed, [[K.BracketLeft, false]]);
+    assert.deepEqual(down, []);
+  });
+}
+
+test('Caps Lock: a digit pressed before the last letter is up is a digit', () => {
+  const { typed, down } = shiftedOnMac({}, (key) => {
+    key('keydown', 'KeyA', { key: 'A' });
+    key('keydown', 'Digit0', { key: '0' });
+    key('keyup', 'KeyA', { key: 'A' });
+    key('keyup', 'Digit0', { key: '0' });
+  });
+  assert.deepEqual(typed, [[K.KeyA, true], [K.Digit0, false]]);
+  assert.deepEqual(down, []);
+});
+
+test('Caps Lock: AltGr makes a Polish capital', () => {
+  const { typed, down } = shiftedOnMac({ windowsViewer: true, pcKeyboard: true }, (key) => {
+    key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+    key('keydown', 'AltRight', { key: 'AltGraph', ctrlKey: true, altKey: true });
+    key('keydown', 'KeyC', { key: 'Ć' });
+    key('keyup', 'KeyC', { key: 'Ć' });
+    key('keyup', 'ControlLeft', { key: 'Control' });
+    key('keyup', 'AltRight', { key: 'AltGraph' });
+  });
+  assert.deepEqual(typed, [[K.AltRight, false], [K.KeyC, true]]);
+  assert.deepEqual(down, []);
+});
+
+// ---- AltGr on Windows: a Ctrl nobody pressed, and right after it the right Alt ----
+
+const windowsPC = () => {
+  const t = setup({ windowsViewer: true, pcKeyboard: true });
+  t.input.setHostOs('macos');
+  return t;
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test('AltGr types what ⌥ does on the Mac, with no ⌘ in it', () => {
+  const { key, of } = windowsPC();
+  for (const letter of ['KeyA', 'KeyZ']) {
+    key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+    key('keydown', 'AltRight', { key: 'AltGraph', ctrlKey: true, altKey: true });
+    key('keydown', letter, { key: 'ą' });
+    key('keyup', letter, { key: 'ą' });
+    key('keyup', 'ControlLeft', { key: 'Control', altKey: true });
+    key('keyup', 'AltRight', { key: 'AltGraph' });
+  }
+  assert.deepEqual(of(Input.KEY_DOWN), [K.AltRight, K.KeyA, K.AltRight, K.KeyZ]);
+  assert.deepEqual(of(Input.KEY_UP), [K.KeyA, K.AltRight, K.KeyZ, K.AltRight]);
+});
+
+test('AltGr held down repeats its Ctrl too, and none goes', () => {
+  const { key, of } = windowsPC();
+  for (let i = 0; i < 3; i++) {
+    key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true, repeat: i > 0 });
+    key('keydown', 'AltRight', { key: 'AltGraph', ctrlKey: true, altKey: true, repeat: i > 0 });
+  }
+  // A key AltGr makes nothing of still has Ctrl and Alt down: no paste, no copy.
+  key('keydown', 'KeyV', { key: 'v', ctrlKey: true, altKey: true });
+  assert.deepEqual([...new Set(of(Input.KEY_DOWN))], [K.AltRight, K.KeyV]);
+});
+
+test('AltGr let go in one of Glass\'s own fields is let go of, and Ctrl works after it', () => {
+  const { key, of } = windowsPC();
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  key('keydown', 'AltRight', { key: 'AltGraph', ctrlKey: true, altKey: true });
+  const up = Object.assign(new Event('keyup', { cancelable: true }), { code: 'AltRight', key: 'AltGraph' });
+  Object.defineProperty(up, 'target', { value: { matches: () => true } });
+  win.dispatchEvent(up);
+  assert.deepEqual(of(Input.KEY_UP), [K.AltRight]);
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  key('keydown', 'KeyC', { key: 'c', ctrlKey: true });
+  assert.deepEqual(of(Input.KEY_DOWN), [K.AltRight, K.MetaLeft, K.KeyC]);
+});
+
+test('AltGr while the mouse moves has no ⌘ in it', () => {
+  const { key, screens, pointer, of } = windowsPC();
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  pointer(screens, 'pointermove', { ctrlKey: true });
+  key('keydown', 'AltRight', { key: 'AltGraph', ctrlKey: true, altKey: true });
+  key('keydown', 'KeyA', { key: 'ą' });
+  assert.deepEqual(of(Input.KEY_DOWN), [K.AltRight, K.KeyA]);
+});
+
+test('Ctrl is still ⌘: with a key, on its own, and with the right Alt pressed later', async () => {
+  const { key, of } = windowsPC();
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  key('keydown', 'KeyS', { key: 's', ctrlKey: true });
+  assert.deepEqual(of(Input.KEY_DOWN), [K.MetaLeft, K.KeyS]);
+  key('keyup', 'KeyS', { key: 's', ctrlKey: true });
+  key('keyup', 'ControlLeft', { key: 'Control' });
+  assert.deepEqual(of(Input.KEY_UP), [K.KeyS, K.MetaLeft]);
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  key('keyup', 'ControlLeft', { key: 'Control' });
+  assert.deepEqual(of(Input.KEY_DOWN).slice(2), [K.MetaLeft], 'a tap');
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  await wait(130);
+  assert.deepEqual(of(Input.KEY_DOWN).slice(3), [K.MetaLeft], 'held');
+  key('keydown', 'AltRight', { key: 'Alt', ctrlKey: true, altKey: true });
+  assert.deepEqual(of(Input.KEY_DOWN).slice(4), [K.AltRight]);
+});
+
+test('Ctrl and a click at once: Ctrl goes first', () => {
+  const { key, screens, pointer, sent } = windowsPC();
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  pointer(screens, 'pointerdown', { ctrlKey: true });
+  assert.deepEqual(sent.filter(([k]) => k === Input.KEY_DOWN || k === Input.DOWN), [[Input.KEY_DOWN, K.MetaLeft], [Input.DOWN, 0]]);
+});
+
+test('elsewhere than on Windows nothing waits', () => {
+  const { input, key, of } = setup({ pcKeyboard: true });
+  input.setHostOs('macos');
+  key('keydown', 'ControlLeft', { key: 'Control', ctrlKey: true });
+  assert.deepEqual(of(Input.KEY_DOWN), [K.MetaLeft]);
+});
+
+test('one of Glass\'s own shortcuts, held down, runs once', () => {
+  const ran = [];
+  const { key, of } = setup({ localShortcut: () => 'fullscreen', onLocalShortcut: (a) => ran.push(a) });
+  for (const repeat of [false, true, true]) key('keydown', 'KeyF', { ctrlKey: true, shiftKey: true, repeat });
+  assert.deepEqual(ran, ['fullscreen']);
+  assert.deepEqual(of(Input.KEY_DOWN), []);
+});

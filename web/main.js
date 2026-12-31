@@ -2393,6 +2393,7 @@ let fullscreenGen = 0;
 let fullscreenWanted = false;
 let pendingFullscreen = false;
 let orientationLocked = false;
+const FULLSCREEN_WAIT_MS = 2000; // a browser can leave the question open for good
 
 function unlockOrientation() {
   if (!orientationLocked) return;
@@ -2428,10 +2429,23 @@ async function enterFullscreen({ persistCapture = false, restored = false } = {}
   pendingFullscreen = true;
   leavingOnPurpose = false;
   try {
+    let notice;
+    const failed = (error) => {
+      log('info', 'fullscreen not granted', { error });
+      if (gen === fullscreenGen && fullscreenWanted && !restored) notice ??= ui.toast({ text: 'Fullscreen didn’t open. Click again, or use the browser’s own (F11).' });
+    };
+    // Still waited for after that: it may only be slow. The next click asks again.
+    const slow = setTimeout(() => {
+      failed('no answer');
+      if (gen === fullscreenGen) pendingFullscreen = false;
+    }, FULLSCREEN_WAIT_MS);
     try {
       await document.documentElement.requestFullscreen();
+      notice?.dismiss();
     } catch (e) {
-      log('info', 'fullscreen not granted', { error: String(e?.message ?? e) });
+      failed(String(e?.message ?? e));
+    } finally {
+      clearTimeout(slow);
     }
     if (!fullscreenWanted) {
       if (document.fullscreenElement) {
@@ -2504,6 +2518,7 @@ async function toggleFullscreen() {
 
 document.addEventListener('fullscreenchange', () => {
   syncFullscreenButton();
+  log('info', `fullscreen ${document.fullscreenElement ? 'on' : leavingOnPurpose ? 'off' : 'off, not from Glass'}`);
   if (document.fullscreenElement) return;
   fullscreenGen++;
   fullscreenWanted = false;

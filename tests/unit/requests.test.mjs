@@ -188,3 +188,11 @@ test('wake lock: a request that fails is logged, and can be tried again', async 
   await w.hold();
   assert.equal(logged.length, 1);
 });
+
+test('wake lock: refused over and over, it\'s logged once', async () => {
+  const logged = [];
+  const w = wakeHolder({ request: async () => { throw new Error('no'); }, wanted: () => true, log: (_, m) => logged.push(m) });
+  await w.hold();
+  await w.hold();
+  assert.deepEqual(logged, ['wake lock: no']);
+});

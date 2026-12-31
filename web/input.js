@@ -64,7 +64,7 @@ const characters = (text) => (Intl.Segmenter ? Array.from(new Intl.Segmenter().s
  */
 export function attachInput({
   screens, keySink, send: sendNow, control, nextClipboard, onMacCopy = () => {}, onPaste, onPasteFiles, localShortcut = () => undefined, onLocalShortcut, swapCmdOption = false,
-  ctrlAsCmd = true, pcKeyboard = false, macViewer = /Macintosh|Mac OS X/.test(navigator.userAgent), onZoom, onResize = () => {},
+  ctrlAsCmd = true, pcKeyboard = false, macViewer = /Macintosh|Mac OS X/.test(navigator.userAgent), windowsViewer = /Windows/.test(navigator.userAgent), onZoom, onResize = () => {},
 }) {
   // With iPadOS set to turn the physical ⌘ key into ⌥ (so it can't claim ⌘Tab etc.),
   // swap them back here so the Mac gets the keys the user actually pressed.
@@ -98,7 +98,7 @@ export function attachInput({
     const code = physicalCode(e);
     return (!macHost ? undefined : pc ? PC[code] : swap ? SWAPPED[code] : undefined) ?? code;
   };
-  const cmdHeld = (e) => (!macHost ? e.metaKey : pc ? e.ctrlKey : swap ? e.altKey : e.metaKey);
+  const cmdHeld = (e) => (!macHost ? e.metaKey : pc ? e.ctrlKey && !altGr : swap ? e.altKey : e.metaKey);
   // Copy and paste: ⌘ on a Mac host; Ctrl on Windows and Linux (and ⌘V still pastes this
   // device's clipboard there, as a Mac viewer expects).
   const copyHeld = (e) => (macHost ? cmdHeld(e) : e.ctrlKey && !e.altKey && !e.metaKey);
@@ -148,6 +148,8 @@ export function attachInput({
   // Moves don't wait for a pending scroll; clicks and keys go after it.
   const UNBATCHED = new Set([Input.MOVE, Input.MOVE_BY, Input.PEN]);
   const send = (kind, fields) => {
+    // (A mouse moving isn't pressed with Ctrl, and may come between AltGr's Ctrl and its Alt.)
+    if (kind !== Input.MOVE && kind !== Input.MOVE_BY) pressWaitingCtrl();
     if (!UNBATCHED.has(kind)) scrolls.flush();
     if (kind === Input.KEY_DOWN || kind === Input.TEXT) caretMoved();
     sendNow(kind, fields);
@@ -977,8 +979,8 @@ export function attachInput({
   // ---- Keyboard ----
 
   const heldKeys = new Set();
-  // Keys that arrived shifted with no Shift down (an on-screen keyboard: Shift is a state
-  // there, never a key event), so this page pressed Shift for them.
+  // Keys that arrived shifted with no Shift down (Caps Lock, or an on-screen keyboard: Shift
+  // is a state there, never a key event), so this page pressed Shift for them.
   const synthShift = new Set();
   // Remember a text press until its real up: changing modifiers must not change its route.
   const textKeys = new Set();
@@ -1003,7 +1005,21 @@ export function attachInput({
     }
   }
   function releaseSynthShift(keycode) {
-    if (synthShift.delete(keycode) && !synthShift.size) send(Input.KEY_UP, { keycode: KVK_SHIFT });
+    // The left Shift is the same key on the computer: let go, it's up; held, it stays down.
+    if (keycode === KVK_SHIFT) synthShift.clear();
+    if (synthShift.delete(keycode) && !synthShift.size && !heldKeys.has(KVK_SHIFT)) send(Input.KEY_UP, { keycode: KVK_SHIFT });
+  }
+  /** Has the computer hold Shift for this key, or not, as its own event says. */
+  function shiftFor(keycode, shifted) {
+    if (!shifted) {
+      // One pressed for the last key, still down (Caps Lock), or one whose release never came:
+      // Windows says nothing of the first of two Shifts let go.
+      for (const key of synthShift) releaseSynthShift(key);
+      releaseKeys((k) => SHIFT_KEYCODES.includes(k));
+    } else if (!SHIFT_KEYCODES.some((k) => heldKeys.has(k))) {
+      if (!synthShift.size) send(Input.KEY_DOWN, { keycode: KVK_SHIFT });
+      synthShift.add(keycode);
+    }
   }
   function releaseAllKeys() {
     releaseKeys();
@@ -1011,10 +1027,11 @@ export function attachInput({
     cmdForCtrl = false;
   }
 
-  /** `key` is a character that's this same key with Shift on a US layout (`@` on Digit2). */
+  /** `key` is a capital (`Ć` too), or this same key with Shift on a US layout (`@` on Digit2). */
   function needsShift(key, keycode) {
-    const k = [...(key ?? '')].length === 1 ? charToKey(key) : undefined;
-    return Boolean(k?.shift && k.keycode === keycode);
+    if ([...(key ?? '')].length !== 1) return false;
+    const k = charToKey(key);
+    return key !== key.toLowerCase() || Boolean(k?.shift && k.keycode === keycode);
   }
 
   function tapKey(keycode, shift) {
@@ -1075,6 +1092,33 @@ export function attachInput({
     if (typed.length > MAX_TYPED && /\s$/.test(typed)) forgetTyped();
   }
 
+  // Windows presses AltGr as a left Ctrl and, right after it, the right Alt. That Ctrl isn't one
+  // (a Mac would get ⌘), so a left Ctrl waits to see what follows; anything else sends it first.
+  const ALTGR_WITHIN_MS = 50; // by the events' own times, however late they get here
+  const CTRL_WAITS_MS = 100;
+  let waitingCtrl; // { keycode, at, timer }
+  let altGr = false;
+  function pressWaitingCtrl() {
+    if (!waitingCtrl) return;
+    const { keycode, timer } = waitingCtrl;
+    waitingCtrl = undefined;
+    clearTimeout(timer);
+    heldKeys.add(keycode);
+    send(Input.KEY_DOWN, { keycode });
+  }
+  /** Whether this keydown was AltGr's Ctrl, or one that waits. */
+  function heldBackCtrl(e, keycode) {
+    if (!windowsViewer) return false;
+    if (e.code === 'AltRight' && waitingCtrl && e.timeStamp - waitingCtrl.at < ALTGR_WITHIN_MS) {
+      clearTimeout(waitingCtrl.timer);
+      waitingCtrl = undefined;
+      altGr = true;
+    }
+    if (e.code !== 'ControlLeft' || heldKeys.has(keycode)) return false;
+    if (!altGr && !waitingCtrl) waitingCtrl = { keycode, at: e.timeStamp, timer: setTimeout(pressWaitingCtrl, CTRL_WAITS_MS) };
+    return true;
+  }
+
   // Typing in Glass's own fields (token prompt, share link) stays local.
   const localField = (el) => el !== keySink && el?.matches?.('input, textarea');
 
@@ -1087,7 +1131,7 @@ export function attachInput({
     const local = localShortcut(e);
     if (local) {
       e.preventDefault();
-      onLocalShortcut(local);
+      if (!e.repeat) onLocalShortcut(local);
       return;
     }
     // An IME is composing (229: the key that starts it): the result comes as compositionend.
@@ -1105,6 +1149,10 @@ export function attachInput({
     }
     // On-screen keyboards often report no code; their text arrives via beforeinput.
     if (keycode === undefined) return;
+    if (heldBackCtrl(e, keycode)) {
+      e.preventDefault();
+      return;
+    }
 
     if (pasteHeld(e) && code === 'KeyV') {
       // On Windows and Linux ⌘ is the Windows/Super key, and letting it go alone opens Start
@@ -1156,16 +1204,16 @@ export function attachInput({
     // An iPhone's keyboard sends `@` as Digit2 with no Shift at all (its 123 layer isn't
     // shifted), so a key whose character needs Shift on its own key gets one too.
     const shifted = e.shiftKey || (!e.ctrlKey && !e.metaKey && !e.altKey && needsShift(e.key, keycode));
-    if (shifted && !MODIFIER_KEYCODES.has(keycode) && !SHIFT_KEYCODES.some((k) => heldKeys.has(k))) {
-      if (!synthShift.size) send(Input.KEY_DOWN, { keycode: KVK_SHIFT });
-      synthShift.add(keycode);
-    }
+    if (!MODIFIER_KEYCODES.has(keycode)) shiftFor(keycode, shifted);
     heldKeys.add(keycode);
     send(Input.KEY_DOWN, { keycode });
   });
 
   window.addEventListener('keyup', (e) => {
-    if (localField(e.target)) return;
+    // Let go of wherever the keyboard is by then, one of Glass's own fields too.
+    if (e.code === 'AltRight') altGr = false;
+    if (e.code === 'ControlLeft') pressWaitingCtrl(); // only tapped
+    if (localField(e.target) && !heldKeys.has(MAC_KEYCODES[codeOf(e)])) return;
     if (!e.metaKey) unfocusAfterPaste();
     const code = codeOf(e);
     const keycode = MAC_KEYCODES[code];
@@ -1189,6 +1237,9 @@ export function attachInput({
   });
 
   window.addEventListener('blur', () => {
+    clearTimeout(waitingCtrl?.timer);
+    waitingCtrl = undefined;
+    altGr = false;
     releaseAllKeys();
     releaseButtons();
     unfocusAfterPaste();

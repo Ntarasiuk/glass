@@ -68,6 +68,8 @@ export function createDevice({ ui, edges, push, control, log, input, screens, st
   });
   const holdAwake = () => wakeLock.hold();
   const releaseAwake = () => wakeLock.release();
+  // Safari keeps the screen on only once a tap has asked it to; connecting isn't one.
+  document.addEventListener('pointerup', holdAwake, { capture: true, passive: true });
 
   // ---- Picture in picture ----
 
@@ -473,6 +475,7 @@ export function createDevice({ ui, edges, push, control, log, input, screens, st
 export function wakeHolder({ request, wanted, log }) {
   let lock;
   let asking = false;
+  let refusal; // the last one logged: every tap asks again
   return {
     async hold() {
       if (lock || asking || !wanted()) return;
@@ -486,7 +489,9 @@ export function wakeHolder({ request, wanted, log }) {
         lock = got;
         got.addEventListener('release', () => { if (lock === got) lock = undefined; });
       } catch (e) {
-        log('info', `wake lock: ${e.message ?? e}`);
+        const why = `wake lock: ${e.message ?? e}`;
+        if (why !== refusal) log('info', why);
+        refusal = why;
       } finally {
         asking = false;
       }

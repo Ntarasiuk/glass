@@ -741,6 +741,7 @@ impl VideoSource for Video {
         if self.capturing.load(Ordering::SeqCst) && self.streams.lock().unwrap().is_empty() {
             self.start_parked(true);
         }
+        let mut asleep = false;
         {
             let mut streams = self.streams.lock().unwrap();
             let mut displays = None;
@@ -773,6 +774,7 @@ impl VideoSource for Video {
                 }
                 if CGDisplayIsAsleep(id) {
                     s.slept.store(true, Ordering::Relaxed);
+                    asleep = true;
                     continue;
                 }
                 if !s.slept.swap(false, Ordering::Relaxed) && !s.capture.stopped() {
@@ -806,6 +808,11 @@ impl VideoSource for Video {
                     }
                 }
             }
+        }
+        // Held on while someone views (`screens_awake`), yet macOS can turn them off some ten
+        // seconds after they wake. They're captured again once they're back.
+        if asleep && self.capturing.load(Ordering::SeqCst) {
+            self.wake_if_due();
         }
         let due = {
             let mut at = self.reconciled.lock().unwrap();
@@ -847,7 +854,7 @@ impl VideoSource for Video {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_MACROBLOCKS, WAKE_COOLDOWN, encoded_size, same_width, wake_due};
+    use super::*;
 
     #[test]
     fn encoded_size_follows_the_codec_and_what_viewers_need() {
@@ -876,5 +883,31 @@ mod tests {
         assert!(!wake_due(Some(now), now));
         assert!(!wake_due(Some(now), now + WAKE_COOLDOWN - std::time::Duration::from_millis(1)));
         assert!(wake_due(Some(now), now + WAKE_COOLDOWN));
+    }
+
+    /// With nobody at this Mac: its screens go dark for a few seconds.
+    #[test]
+    #[ignore = "real screens, Screen Recording: run by hand"]
+    fn screens_that_sleep_while_someone_views_are_woken() {
+        let (frames, _) = tokio::sync::broadcast::channel(8);
+        let (audio, _) = tokio::sync::broadcast::channel(8);
+        let video = Video::new(VideoConfig { fps: 30, bitrate: 4_000_000, scale: 1.0 }, frames, audio);
+        VideoSource::resume(&video);
+        let id = video.streams().first().expect("nothing captured").id;
+        let slept = || CGDisplayIsAsleep(id);
+        let within = |secs: u64, done: &dyn Fn() -> bool| {
+            (0..secs * 4).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                done()
+            })
+        };
+        std::process::Command::new("pmset").arg("displaysleepnow").status().unwrap();
+        assert!(within(10, &slept), "the screen didn't go to sleep");
+        let woken = within(10, &|| {
+            video.heal();
+            !slept()
+        });
+        VideoSource::suspend(&video);
+        assert!(woken, "still dark");
     }
 }

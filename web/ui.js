@@ -343,22 +343,26 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
       if (document.activeElement === keys && !e.target.closest('input, textarea')) e.preventDefault();
     });
   }
+  // In the title bar (an installed desktop app) there's nothing to tuck away. That app is in and
+  // out of it with every fullscreen.
+  const titleBar = matchMedia('(display-mode: window-controls-overlay)');
+  let toolbarHidden = storageGet(TOOLBAR_HIDDEN_KEY) === '1';
+  function placeToolbar() {
+    const tuck = toolbarHidden && !titleBar.matches;
+    toolbar.classList.toggle('tucked', tuck);
+    toolbar.inert = tuck;
+    toolbarShow.classList.toggle('hidden', !tuck);
+  }
+  placeToolbar();
+  titleBar.addEventListener?.('change', placeToolbar);
   function setToolbarHidden(hide) {
     const typing = document.activeElement === keys;
-    toolbar.classList.toggle('tucked', hide);
-    toolbar.inert = hide;
-    toolbarShow.classList.toggle('hidden', !hide);
+    toolbarHidden = hide;
+    placeToolbar();
     if (hide) closeMenus();
     // Keep typing: still in the tap, so focusing again keeps the keyboard up.
     if (typing && document.activeElement !== keys) keys.focus({ preventScroll: true });
     storageSet(TOOLBAR_HIDDEN_KEY, hide ? '1' : '0');
-  }
-  // In the title bar (an installed desktop app) there's nothing to tuck away.
-  const inTitleBar = matchMedia('(display-mode: window-controls-overlay)').matches;
-  if (storageGet(TOOLBAR_HIDDEN_KEY) === '1' && !inTitleBar) {
-    toolbar.classList.add('tucked');
-    toolbar.inert = true;
-    toolbarShow.classList.remove('hidden');
   }
   toolbarShow.addEventListener('click', (e) => {
     e.preventDefault();
@@ -935,9 +939,8 @@ export function createUI({ onOpenMachines, onSelectMachine, onWakeMachine = () =
      */
     setAppMode() {
       document.body.classList.add('app-mode');
-      toolbar.classList.add('tucked');
-      toolbar.inert = true;
-      toolbarShow.classList.remove('hidden');
+      toolbarHidden = true;
+      placeToolbar();
       closeMenus();
     },
     /** Guests (signed in with a magic link) can't switch machines. */

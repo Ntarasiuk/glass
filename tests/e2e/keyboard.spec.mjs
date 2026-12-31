@@ -177,6 +177,95 @@ test('cancelling a pending fullscreen or tap-restore capture does not leak fulls
   }
 });
 
+test('the fullscreen button says so when nothing comes of it, and the next click asks again', async ({ page }) => {
+  const host = await new Host().start();
+  try {
+    await page.addInitScript(() => {
+      let fs = null;
+      window.asked = 0;
+      window.browser = 'silent';
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Element.prototype.requestFullscreen = function () {
+        asked++;
+        if (browser === 'silent') return new Promise(() => {});
+        if (browser === 'refuses') return Promise.reject(new TypeError('Permissions check failed'));
+        fs = this;
+        document.dispatchEvent(new Event('fullscreenchange'));
+        return Promise.resolve();
+      };
+    });
+    await page.goto(host.url());
+    await expectVideo(page);
+    const button = page.locator('#btn-fullscreen');
+    const said = page.locator('.toast', { hasText: 'Fullscreen didn’t open' });
+    await button.click();
+    await expect(said).toBeVisible();
+    await page.evaluate(() => { window.browser = 'refuses'; });
+    await said.locator('.close').click();
+    await expect(said).toHaveCount(0);
+    await button.click();
+    await expect(said).toBeVisible();
+    expect(await page.evaluate(() => asked)).toBe(2);
+    await page.evaluate(() => { window.browser = 'opens'; });
+    await button.click();
+    await expect(button).toHaveAttribute('data-pressed', '');
+  } finally {
+    await host.stop();
+  }
+});
+
+test('fullscreen that opens late takes its notice back, and captures the keyboard', async ({ page }) => {
+  const host = await new Host().start();
+  try {
+    await page.addInitScript(() => {
+      let fs = null;
+      window.locked = 0;
+      Object.defineProperty(document, 'fullscreenElement', { get: () => fs, configurable: true });
+      Element.prototype.requestFullscreen = function () {
+        return new Promise((resolve) => {
+          window.open = () => { fs = this; document.dispatchEvent(new Event('fullscreenchange')); resolve(); };
+        });
+      };
+      Object.defineProperty(navigator, 'keyboard', { value: { lock: async () => { locked++; }, unlock() {} } });
+    });
+    await page.goto(host.url());
+    await expectVideo(page);
+    await page.locator('#btn-fullscreen').click();
+    const said = page.locator('.toast', { hasText: 'Fullscreen didn’t open' });
+    await expect(said).toBeVisible();
+    await page.evaluate(() => window.open());
+    await expect(said).toHaveCount(0, { timeout: 2000 });
+    await expect(page.locator('#btn-fullscreen')).toHaveAttribute('data-pressed', '');
+    expect(await page.evaluate(() => locked)).toBe(1);
+  } finally {
+    await host.stop();
+  }
+});
+
+test('AltGr on a Windows keyboard is the Mac\'s ⌥, with no ⌘ in it', async ({ browser }) => {
+  const host = await new Host().start();
+  try {
+    const page = await (await browser.newContext({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0' })).newPage();
+    await page.goto(host.url());
+    await expectVideo(page);
+    await host.clearInput();
+    // As Windows sends it: a Ctrl nobody pressed comes first.
+    await page.evaluate(() => {
+      const fire = (type, code, key, held = {}) => window.dispatchEvent(new KeyboardEvent(type, { code, key, bubbles: true, cancelable: true, ...held }));
+      fire('keydown', 'ControlLeft', 'Control', { ctrlKey: true });
+      fire('keydown', 'AltRight', 'AltGraph', { ctrlKey: true, altKey: true });
+      fire('keydown', 'KeyA', 'ą');
+      fire('keyup', 'KeyA', 'ą');
+      fire('keyup', 'ControlLeft', 'Control', { altKey: true });
+      fire('keyup', 'AltRight', 'AltGraph');
+    });
+    await expect.poll(async () => (await host.input('keyup')).events.length).toBe(2);
+    expect((await host.input('keydown')).events.map((e) => e.keycode)).toEqual([0x3d, 0x00]);
+  } finally {
+    await host.stop();
+  }
+});
+
 test('Glass shortcuts can be turned off, so the computer gets the keys', async ({ page }) => {
   const host = await new Host().start();
   try {
