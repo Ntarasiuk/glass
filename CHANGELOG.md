@@ -2,6 +2,22 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## 0.30.2
+
+December 31, 2026
+
+### Viewer
+
+- **AltGr on a Windows keyboard types its letters on a Mac.** With PC keyboard on, a Polish ą arrived as a ⌘ shortcut. Thanks to @FilipB97, who found and fixed everything in this release.
+- **Fullscreen goes on and off once** when its shortcut is held down, and Glass says so when it doesn't open.
+- **An iPhone's screen stays on** while you watch, from your first tap.
+- **Shift isn't lost under Caps Lock.** Shift+9 right after a capital typed a 9 instead of a bracket.
+- **The toolbar works after fullscreen** in the installed desktop app. Hidden in fullscreen, it stayed dead in the title bar.
+
+### Mac
+
+- **A screen that goes dark while someone views it is woken.** The picture froze until it came back by itself. That includes a screen turned off at the Mac while someone is connected.
+
 ## 0.30.1
 
 December 30, 2026
