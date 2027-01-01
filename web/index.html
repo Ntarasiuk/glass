@@ -156,6 +156,7 @@
     }
     /* Hidden isn't stopped: it could keep the compositor busy over a still screen. */
     #status.gone .rail::after { animation: none; }
+    #status[data-state="tap"] .rail { display: none; }
     #status[data-state="error"] .rail::after { background: linear-gradient(90deg, transparent, var(--bad), transparent); }
     @keyframes sheen { from { transform: translateX(-100%); } to { transform: translateX(230%); } }
 

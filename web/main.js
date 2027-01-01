@@ -974,7 +974,7 @@ if (remoteKey) {
       const v = videoFor(stream);
       overlays[stream]?.reset(); // a new track: its timestamps start elsewhere
       v.srcObject = new MediaStream([track]);
-      v.play().catch(() => {});
+      playVideo(v);
     },
     onMode: (rtp) => {
       rtpVideo = rtp;
@@ -1016,6 +1016,27 @@ const canvases = [];
 // Remote viewers get video as WebRTC tracks, shown in <video> elements in place of the
 // worker's canvases (input maps onto either: both carry data-stream).
 
+// Safari in Low Power Mode plays a video only once a tap or a key has asked it to.
+let needsTap = false;
+function playVideo(v) {
+  return v.play().catch((e) => {
+    if (e.name !== 'NotAllowedError') return; // given another track meanwhile, say
+    if (!needsTap) log('warn', 'remote video: the browser plays it only after a tap');
+    needsTap = true;
+    if (v.videoWidth) pictureReady();
+  });
+}
+async function playFromTap() {
+  if (!needsTap) return;
+  // Asked of all at once: only what's asked inside the tap's own event counts.
+  const waiting = videos.filter((v) => v.srcObject && v.paused);
+  await Promise.all(waiting.map(playVideo));
+  if (!needsTap || waiting.some((v) => v.srcObject && v.paused)) return;
+  needsTap = false;
+  pictureReady();
+}
+for (const type of ['pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(type, playFromTap, { capture: true, passive: true });
+
 function videoFor(stream) {
   while (videos.length <= stream) {
     const i = videos.length;
@@ -1035,7 +1056,7 @@ function videoFor(stream) {
       videoSizes[i] = `${v.videoWidth}×${v.videoHeight}`;
       input.setVideoSize(i, v.videoWidth, v.videoHeight);
       thumbs.measure();
-      if (pictureUp()) hideStatus();
+      pictureReady();
       firstPicture();
     });
     screens.append(v);
@@ -1154,7 +1175,7 @@ const onWorker = ({ data }) => {
       input.setVideoSize(data.stream, data.width, data.height);
       thumbs.measure();
       annotator.invalidate();
-      if (pictureUp()) hideStatus();
+      pictureReady();
       break;
     case 'stats':
       // Over RTP the worker sees no video; the connection's own stats describe it.
@@ -1165,7 +1186,7 @@ const onWorker = ({ data }) => {
         log('info', 'stats', { ...data, audioPeak: loggedPeak });
         loggedPeak = 0;
       }
-      if (data.fps > 0 && pictureUp()) hideStatus();
+      if (data.fps > 0) pictureReady();
       renderHud(data);
       break;
     case 'firstFrame':
@@ -1662,6 +1683,13 @@ function showStatusAction(label, href) {
 /** A picture may take over from the overlay only on a connection that's up and staying. */
 function pictureUp() {
   return status === 'connected' && !elsewhere && !restarting;
+}
+
+/** There's a picture to show: the overlay goes, or asks for the tap it takes. */
+function pictureReady() {
+  if (!pictureUp()) return;
+  if (!needsTap) hideStatus();
+  else if (statusEl.dataset.state !== 'tap' || statusEl.classList.contains('gone')) showStatus('tap', 'Tap to show the screen', 'This device is saving power, so the picture waits for you.');
 }
 
 /** Maps the worker's status text to what the person should see. */

@@ -4,6 +4,10 @@ What changed in each release of Glass. `glass update` (or the Glass app) install
 
 ## Unreleased
 
+### Viewer
+
+- **An iPhone or iPad in Low Power Mode shows the picture.** From glassdesk.dev it could stay black, with a play button that did nothing. Now Glass asks for a tap, and starts it. Thanks to @GalacticWafer for [finding out why](https://github.com/Ntarasiuk/glass/issues/396).
+
 ### Linux
 
 - **GPU encoding works on more Intel chips.** With `GLASS_ENCODER=vaapi`, Glass went back to software when the chip's low-power encoder couldn't hold a bitrate, as on Coffee Lake. Now it tries the chip's regular encoder before that. Thanks to @bytewillow for [finding out why](https://github.com/Ntarasiuk/glass/issues/394).

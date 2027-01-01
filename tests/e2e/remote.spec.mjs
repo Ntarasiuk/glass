@@ -91,6 +91,41 @@ test('a link from anywhere connects over WebRTC: video, input and files', async 
   }
 });
 
+test('a browser that plays video only after a tap (Low Power Mode) asks for one, which doesn\'t click the computer', async ({ page }) => {
+  const host = await remoteHost();
+  try {
+    await page.addInitScript(() => {
+      // Not navigator.userActivation: every page.evaluate counts as a gesture there.
+      let tapped = -Infinity;
+      for (const type of ['pointerup', 'keydown']) window.addEventListener(type, () => { tapped = performance.now(); }, true);
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        return performance.now() - tapped < 100 ? play.call(this) : Promise.reject(new DOMException('no gesture', 'NotAllowedError'));
+      };
+      Object.defineProperty(HTMLMediaElement.prototype, 'autoplay', { set() {}, get: () => false });
+    });
+    const { url } = JSON.parse(host.cli('link', '--anywhere', '--json'));
+    await page.goto(url);
+    const status = page.locator('#status');
+    await expect(status).toContainText('Tap to show the screen', { timeout: 20_000 });
+    const paused = () => page.evaluate(() => [...document.querySelectorAll('#screens > video:not(.hidden)')].map((v) => v.paused));
+    expect(await paused()).toEqual([true]);
+    // Still asking once the numbers come in, and past the check for a missing picture.
+    await page.waitForTimeout(7000);
+    await expect(status).toBeVisible();
+    await host.clearInput();
+    await page.mouse.click(300, 300);
+    await expect(status).toHaveClass(/gone/);
+    expect(await paused()).toEqual([false]);
+    await expectVideo(page);
+    expect((await host.input('down')).events).toEqual([]);
+    await page.mouse.click(300, 300);
+    await expect.poll(async () => (await host.input('down')).events.length).toBe(1);
+  } finally {
+    await host.stop();
+  }
+});
+
 test('sharp text over RTP: a still screen shows exactly, over the <video>, until it changes', async ({ page }) => {
   const host = await remoteHost();
   const refreshes = () => host.clientLog('lossless refresh').map((e) => e.data);
