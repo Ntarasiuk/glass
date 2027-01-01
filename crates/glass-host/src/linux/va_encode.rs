@@ -30,7 +30,8 @@ const MAX_GOP_FRAMES: u32 = 900;
 const MAX_SIDE: usize = 4096;
 /// How long to wait for a frame's output before giving up on the encoder.
 const OUTPUT_TIMEOUT: Duration = Duration::from_millis(500);
-/// Low-power (fixed-function) encoders first: they're the fastest where present.
+/// Low-power (fixed-function) encoders first: they're the fastest where present. Some can't
+/// hold a bitrate (Intel Coffee Lake's has only `cqp`) and don't start; then it's the next.
 const VA_ENCODERS: [&str; 2] = ["vah264lpenc", "vah264enc"];
 /// NVENC through CUDA memory, with the CUDA elements that feed it.
 const NV_ENCODERS: [&str; 1] = ["nvcudah264enc"];
@@ -123,18 +124,34 @@ impl Layout {
     }
 }
 
-/// Whether an H.264 encoder for `backend` is installed (and its device usable), and
-/// which one. GStreamer registers the VA and NVENC elements only for devices it could
-/// open, so a missing element means no driver or no GPU.
-pub fn available(backend: Backend) -> Option<&'static str> {
-    let lib = gst_lib::lib().ok()?;
+/// The H.264 encoders for `backend` that are installed (and their device usable), best
+/// first. GStreamer registers the VA and NVENC elements only for devices it could open, so
+/// a missing element means no driver or no GPU.
+fn installed(backend: Backend) -> Vec<&'static str> {
+    let Ok(lib) = gst_lib::lib() else { return Vec::new() };
     let found = |name: &&str| lib.has_element(name);
     match backend {
-        Backend::Va => VA_ENCODERS.into_iter().find(found),
-        Backend::Nvenc => {
-            NV_HELPERS.iter().all(found).then(|| NV_ENCODERS.into_iter().find(found))?
+        Backend::Va => VA_ENCODERS.into_iter().filter(found).collect(),
+        Backend::Nvenc if NV_HELPERS.iter().all(found) => NV_ENCODERS.into_iter().filter(found).collect(),
+        Backend::Nvenc => Vec::new(),
+    }
+}
+
+/// The encoder for `backend` that's tried first, if there is one.
+pub fn available(backend: Backend) -> Option<&'static str> {
+    installed(backend).into_iter().next()
+}
+
+/// The first of `names` that starts, or why the last one didn't.
+fn first_to_start<T>(names: &[&'static str], mut start: impl FnMut(&'static str) -> Result<T>) -> Result<T> {
+    let (last, others) = names.split_last().context("no encoder")?;
+    for name in others {
+        match start(name) {
+            Ok(started) => return Ok(started),
+            Err(e) => tracing::info!("{name} can't be used, trying the next encoder: {e:#}"),
         }
     }
+    start(last)
 }
 
 /// The encoder's `bitrate` for `bps`: VA-API takes kbit/s; GStreamer's NVENC multiplies
@@ -215,10 +232,27 @@ impl VaEncoder {
         bitrate: u32,
         scale: f64,
     ) -> Result<Self> {
-        let name = available(backend).with_context(|| {
-            format!("no {} H.264 encoder (GStreamer va / nvcodec plugin)", backend.label())
-        })?;
+        let names = installed(backend);
+        anyhow::ensure!(
+            !names.is_empty(),
+            "no {} H.264 encoder (GStreamer va / nvcodec plugin)",
+            backend.label()
+        );
         anyhow::ensure!(fits(backend, width, height, scale), "{width}x{height} can't be encoded");
+        first_to_start(&names, |name| Self::start(name, backend, width, height, format, fps, bitrate, scale))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        name: &'static str,
+        backend: Backend,
+        width: usize,
+        height: usize,
+        format: PixelFormat,
+        fps: u32,
+        bitrate: u32,
+        scale: f64,
+    ) -> Result<Self> {
         let div = divisor(backend, (width, height), scale);
         let (ow, oh) = output_size(backend, (width, height), scale);
         let kbps = rate_units(backend, bitrate);
@@ -427,6 +461,24 @@ impl VaEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_encoder_that_doesnt_start_leaves_it_to_the_next() {
+        let mut tried = Vec::new();
+        let mut start = |works: &'static str, names: &[&'static str]| {
+            tried.clear();
+            let started = first_to_start(names, |name| {
+                tried.push(name);
+                anyhow::ensure!(name == works, "{name} has no cbr");
+                Ok(name)
+            });
+            (started.map_err(|e| e.to_string()), tried.clone())
+        };
+        assert_eq!(start("vah264enc", &VA_ENCODERS), (Ok("vah264enc"), VA_ENCODERS.to_vec()));
+        assert_eq!(start("vah264lpenc", &VA_ENCODERS), (Ok("vah264lpenc"), vec!["vah264lpenc"]));
+        assert_eq!(start("none", &VA_ENCODERS), (Err("vah264enc has no cbr".into()), VA_ENCODERS.to_vec()));
+        assert!(start("none", &[]).0.is_err());
+    }
 
     #[test]
     fn bitrate_changes_worth_a_keyframe() {
