@@ -2,6 +2,12 @@
 
 What changed in each release of Glass. `glass update` (or the Glass app) installs the newest; every build is on [GitHub Releases](https://github.com/Ntarasiuk/glass/releases).
 
+## Unreleased
+
+### Linux
+
+- **GPU encoding works on more Intel chips.** With `GLASS_ENCODER=vaapi`, Glass went back to software when the chip's low-power encoder couldn't hold a bitrate, as on Coffee Lake. Now it tries the chip's regular encoder before that. Thanks to @bytewillow for [finding out why](https://github.com/Ntarasiuk/glass/issues/394).
+
 ## 0.30.2
 
 December 31, 2026
