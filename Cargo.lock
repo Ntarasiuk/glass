@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "glass-android"
-version = "0.30.2"
+version = "0.30.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "glass-gst"
-version = "0.30.2"
+version = "0.30.3"
 dependencies = [
  "gstreamer",
  "gstreamer-app",
@@ -2694,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "glass-host"
-version = "0.30.2"
+version = "0.30.3"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -2767,7 +2767,7 @@ dependencies = [
 
 [[package]]
 name = "glass-ios"
-version = "0.30.2"
+version = "0.30.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "glass-proto"
-version = "0.30.2"
+version = "0.30.3"
 
 [[package]]
 name = "glib"
